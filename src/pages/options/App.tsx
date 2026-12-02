@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import { COMPOSE_PRESETS } from '@/core/compose-presets';
 import { DEFAULT_DIRECTIONS, LANG_LABELS } from '@/core/prompts';
 import { PROVIDERS, isProfileReady, normalizeProfile } from '@/core/providers';
 import { loadSettings, saveSettings } from '@/core/storage';
@@ -6,6 +7,7 @@ import type {
   ApiType,
   AppSettings,
   BilingualStyle,
+  ComposePresetId,
   DisplayMode,
   ModelProfile,
   ProviderId,
@@ -114,16 +116,16 @@ export function OptionsApp() {
 
   const tabs: Array<{ key: TabKey; label: string; desc: string }> = [
     { key: 'models', label: 'BYOK 模型与路由', desc: '多套 Key 与分场景分配' },
+    { key: 'x', label: '全网英译 5 选', desc: 'X / GitHub / Reddit / 邮件' },
     { key: 'web', label: '网页翻译与缓存', desc: '样式、自动站点与缓存' },
     { key: 'media', label: '视频字幕与 PDF', desc: 'YouTube / B站 / PDF 阅读' },
-    { key: 'x', label: 'X 写推文 5 方向', desc: 'Prompt 与拦截规则' },
   ];
 
   const scenes: Array<{ key: SceneKey; label: string; hint: string }> = [
     { key: 'web', label: '网页双语翻译', hint: '推荐速度快、价格低的模型（Gemini Flash / DeepSeek）' },
     { key: 'video', label: '视频双语字幕', hint: '推荐低延迟流式模型' },
     { key: 'pdf', label: 'PDF 双语阅读', hint: '推荐长文本准确度高的模型' },
-    { key: 'xCompose', label: 'X 写推文 5 选', hint: '推荐表达最地道的强模型（Claude Sonnet / GPT-4o）' },
+    { key: 'xCompose', label: '全网英译 5 选（写作）', hint: '推荐表达最地道的旗舰模型（Claude Sonnet / GPT-4o）' },
   ];
 
   return (
@@ -653,8 +655,10 @@ export function OptionsApp() {
               <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-5">
                 <div class="flex items-center justify-between">
                   <div>
-                    <h2 class="text-base font-bold text-slate-900">X 写推文 · 英译 5 选</h2>
-                    <p class="text-xs text-slate-500">在 x.com 发帖或回复时，中文一键流式生成 5 种风格地道英文</p>
+                    <h2 class="text-base font-bold text-slate-900">全网英译 5 选 · 场景自适应英文写作</h2>
+                    <p class="text-xs text-slate-500">
+                      在 X、GitHub、Reddit、Hacker News、Gmail、LinkedIn 或任意网页输入框按 Alt+E，自动匹配 5 种母语风格
+                    </p>
                   </div>
                   <button
                     type="button"
@@ -668,17 +672,62 @@ export function OptionsApp() {
                             directions: DEFAULT_DIRECTIONS.map((d) => ({ ...d })),
                           },
                         },
-                        '已恢复默认 5 方向',
+                        '已恢复 X 默认 5 方向',
                       )
                     }
                   >
-                    恢复默认 5 方向
+                    恢复 X 默认 5 方向
                   </button>
+                </div>
+
+                {/* Built-in 5 Site Presets Overview */}
+                <div class="grid grid-cols-5 gap-2">
+                  {(Object.keys(COMPOSE_PRESETS) as ComposePresetId[]).map((pid) => {
+                    const p = COMPOSE_PRESETS[pid];
+                    return (
+                      <div key={pid} class="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
+                        <div class="text-xs font-bold text-slate-800">{p.label}</div>
+                        <div class="text-[11px] text-slate-500 mt-1 leading-snug">
+                          {p.directions.map((d) => d.name).join(' · ')}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
 
                 <div class="space-y-3 pb-4 border-b border-slate-100">
                   <label class="flex items-center justify-between text-sm cursor-pointer">
-                    <span>启用 X 发推「英译 5 选」助手（快捷键 Alt+E）</span>
+                    <span>启用全网任意输入框「英译 5 选」（GitHub / Reddit / HN / Gmail / LinkedIn · Alt+E）</span>
+                    <input
+                      type="checkbox"
+                      class="accent-indigo-600 w-4 h-4"
+                      checked={settings.web.universalCompose}
+                      onChange={() =>
+                        void commit({
+                          ...settings,
+                          web: { ...settings.web, universalCompose: !settings.web.universalCompose },
+                        })
+                      }
+                    />
+                  </label>
+
+                  <label class="flex items-center justify-between text-sm cursor-pointer">
+                    <span>在输入框键入中文时，右上角自动浮现「✦ 英译5选」小气泡</span>
+                    <input
+                      type="checkbox"
+                      class="accent-indigo-600 w-4 h-4"
+                      checked={settings.web.universalComposeHint}
+                      onChange={() =>
+                        void commit({
+                          ...settings,
+                          web: { ...settings.web, universalComposeHint: !settings.web.universalComposeHint },
+                        })
+                      }
+                    />
+                  </label>
+
+                  <label class="flex items-center justify-between text-sm cursor-pointer">
+                    <span>启用 X (Twitter) 专属深度集成（工具栏按钮 + Draft.js 无损回填）</span>
                     <input
                       type="checkbox"
                       class="accent-indigo-600 w-4 h-4"

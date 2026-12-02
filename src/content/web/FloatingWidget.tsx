@@ -6,8 +6,10 @@ interface FloatingWidgetProps {
   displayMode: DisplayMode;
   showFloatingBall: boolean;
   selectionEnabled: boolean;
+  universalComposeEnabled: boolean;
   onToggleTranslate: () => void;
   onSwitchDisplayMode: (mode: DisplayMode) => void;
+  onOpenCompose: () => void;
   onOpenPdf: () => void;
   onOpenOptions: () => void;
 }
@@ -27,8 +29,10 @@ export function FloatingWidget({
   displayMode,
   showFloatingBall,
   selectionEnabled,
+  universalComposeEnabled,
   onToggleTranslate,
   onSwitchDisplayMode,
+  onOpenCompose,
   onOpenPdf,
   onOpenOptions,
 }: FloatingWidgetProps) {
@@ -117,6 +121,11 @@ export function FloatingWidget({
               <button type="button" class="pl-item" onClick={onToggleTranslate}>
                 {active ? '还原网页原文' : '双语翻译此页 (Alt+T)'}
               </button>
+              {universalComposeEnabled && (
+                <button type="button" class="pl-item pl-item-accent" onClick={onOpenCompose}>
+                  ✦ 全网英译 5 选 (Alt+E)
+                </button>
+              )}
               <button
                 type="button"
                 class="pl-item"
@@ -210,6 +219,10 @@ export const FLOATING_WIDGET_CSS = `
   .pl-item:hover {
     background: #eef2ff;
     color: #4338ca;
+  }
+  .pl-item-accent {
+    color: #4f46e5;
+    font-weight: 600;
   }
   .pl-sel-pop {
     position: fixed;

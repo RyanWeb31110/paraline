@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { COMPOSE_PRESETS, detectPresetForHost } from '@/core/compose-presets';
 import { streamBatchTranslate, streamComposeVariants } from '@/core/llm';
 import { makeBatchParser, makeComposeParser, parseComposeBlock, xCharCount } from '@/core/parsers';
+import { buildComposeSystem } from '@/core/prompts';
 import { normalizeAnthropicUrl, normalizeOpenAIUrl, resolveProfile } from '@/core/providers';
 import type { ModelProfile } from '@/core/types';
 
@@ -99,6 +101,23 @@ describe('Paraline streaming parsers', () => {
     expect(xCharCount('hello')).toBe(5);
     expect(xCharCount('你好')).toBe(4);
     expect(xCharCount('Check https://example.com/very/long/path')).toBe(6 + 23);
+  });
+
+  it('auto-detects writing presets by hostname and builds tailored prompts', () => {
+    expect(detectPresetForHost('x.com')).toBe('x');
+    expect(detectPresetForHost('github.com')).toBe('github');
+    expect(detectPresetForHost('www.reddit.com')).toBe('community');
+    expect(detectPresetForHost('news.ycombinator.com')).toBe('community');
+    expect(detectPresetForHost('mail.google.com')).toBe('email');
+    expect(detectPresetForHost('www.linkedin.com')).toBe('email');
+    expect(detectPresetForHost('example.org')).toBe('general');
+
+    const ghPrompt = buildComposeSystem(COMPOSE_PRESETS.github.directions, { presetId: 'github' });
+    expect(ghPrompt).toContain('GitHub issues');
+    expect(ghPrompt).toContain('Constructive Review');
+
+    const emailPrompt = buildComposeSystem(COMPOSE_PRESETS.email.directions, { presetId: 'email' });
+    expect(emailPrompt).toContain('Executive Brief');
   });
 });
 

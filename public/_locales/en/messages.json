@@ -1,11 +1,11 @@
 {
   "extName": {
-    "message": "Paraline — AI Web, Video, PDF & X Translator"
+    "message": "Paraline — BYOK AI Writing (5-Style) & Bilingual Translator"
   },
   "extShortName": {
     "message": "Paraline"
   },
   "extDesc": {
-    "message": "Open-source BYOK bilingual translator for Web pages, Video subtitles, PDFs, plus 5-direction English tweet composing on X."
+    "message": "Read & Write with your own API keys: 5-style native English composer on X, GitHub, Reddit, HN & Gmail + bilingual Web, Video & PDF."
   }
 }

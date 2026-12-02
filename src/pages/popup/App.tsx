@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import { COMPOSE_PRESETS, detectPresetForHost } from '@/core/compose-presets';
 import { LANG_LABELS } from '@/core/prompts';
 import { isProfileReady } from '@/core/providers';
 import { loadSettings, onSettingsChanged, patchSettings } from '@/core/storage';
@@ -193,23 +194,41 @@ export function PopupApp() {
         </button>
       </div>
 
-      {/* X 5-Direction Composer Status */}
-      <div class="rounded-2xl bg-white border border-slate-200/90 p-3 shadow-xs flex items-center justify-between">
-        <div>
-          <div class="text-xs font-semibold text-slate-800">X 写推文 · 英译 5 选 (Alt+E)</div>
-          <div class="text-[11px] text-slate-500">中文写推文，流式生成 5 种风格</div>
+      {/* Universal 5-Direction English Composer (Hero Differentiator) */}
+      <div class="rounded-2xl bg-gradient-to-br from-indigo-50 to-cyan-50/70 border border-indigo-200/80 p-3.5 space-y-2.5">
+        <div class="flex items-center justify-between">
+          <div>
+            <div class="text-xs font-bold text-indigo-950">✦ 全网英译 5 选 · 读写一体</div>
+            <div class="text-[11px] text-indigo-700/90 mt-0.5">
+              当前场景：{COMPOSE_PRESETS[detectPresetForHost(hostname || '')].label}
+            </div>
+          </div>
+          <input
+            type="checkbox"
+            title="开关全网英译 5 选"
+            class="accent-indigo-600 w-4 h-4 cursor-pointer"
+            checked={settings.web.universalCompose}
+            onChange={() =>
+              void patchSettings((prev) => ({
+                ...prev,
+                web: { ...prev.web, universalCompose: !prev.web.universalCompose },
+                xComposer: { ...prev.xComposer, enabled: !prev.web.universalCompose },
+              }))
+            }
+          />
         </div>
-        <input
-          type="checkbox"
-          class="accent-indigo-600 w-4 h-4 cursor-pointer"
-          checked={settings.xComposer.enabled}
-          onChange={() =>
-            void patchSettings((prev) => ({
-              ...prev,
-              xComposer: { ...prev.xComposer, enabled: !prev.xComposer.enabled },
-            }))
-          }
-        />
+        <button
+          type="button"
+          onClick={() => {
+            if (!tabId) return;
+            chrome.tabs.sendMessage(tabId, { type: 'paraline:open-compose' }).catch(() => {});
+            window.close();
+          }}
+          class="w-full py-2 px-3 rounded-xl bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-600 hover:text-white text-xs font-semibold transition cursor-pointer flex items-center justify-between"
+        >
+          <span>在当前页面唤起 5 风格英文写作</span>
+          <span class="opacity-75 font-mono text-[11px]">Alt+E</span>
+        </button>
       </div>
     </div>
   );

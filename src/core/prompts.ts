@@ -1,4 +1,5 @@
-import type { BatchTranslateItem, ComposeDirection, TargetLang, TranslationDomain } from './types';
+import { COMPOSE_PRESETS, X_DIRECTIONS } from './compose-presets';
+import type { BatchTranslateItem, ComposeDirection, ComposePresetId, TargetLang, TranslationDomain } from './types';
 
 export const LANG_LABELS: Record<TargetLang, { native: string; promptName: string }> = {
   'zh-CN': { native: '简体中文', promptName: 'Simplified Chinese' },
@@ -10,48 +11,7 @@ export const LANG_LABELS: Record<TargetLang, { native: string; promptName: strin
   de: { native: 'Deutsch', promptName: 'German' },
 };
 
-export const DEFAULT_DIRECTIONS: ComposeDirection[] = [
-  {
-    id: 'casual',
-    name: '地道口语',
-    enName: 'Native Casual',
-    desc: '像英文母语者日常随口发的推，自然松弛、用词地道、不端着',
-    prompt:
-      'Write like a native English speaker posting casually on X. Relaxed, natural, idiomatic everyday phrasing, contractions welcome, zero translationese.',
-  },
-  {
-    id: 'punchy',
-    name: '短平快·金句',
-    enName: 'Punchy & Sharp',
-    desc: '极简凝练、去掉废话、节奏感强，适合刷屏传播和表达观点',
-    prompt:
-      'Ultra-concise, sharp, and punchy. Cut every unnecessary word. High-impact phrasing with strong rhythm and memorable takeaway.',
-  },
-  {
-    id: 'insightful',
-    name: '专业洞察',
-    enName: 'Insightful & Crisp',
-    desc: '逻辑清晰、克制有质感，适合技术、产品或行业思考分享',
-    prompt:
-      'Thoughtful, articulate, and crisp like a respected builder, founder, or researcher on tech/AI X. Clear framing, sharp vocabulary, confident without sounding stiff or corporate.',
-  },
-  {
-    id: 'witty',
-    name: '幽默·玩梗',
-    enName: 'Witty & Playful',
-    desc: '带点机智、轻微自嘲或英文推圈网感，轻松有趣、拉近距离',
-    prompt:
-      'Playful, witty, slightly self-aware or dry-humored in native X/Twitter style. Clever and fun without trying too hard or forcing cringe jokes.',
-  },
-  {
-    id: 'engaging',
-    name: '强互动·钩子',
-    enName: 'Engaging & Hook',
-    desc: '更有对话感和开头吸引力，自然引发评论和讨论',
-    prompt:
-      'Conversational and discussion-friendly with a strong opening hook or natural closing question/invitation that makes people want to reply and share their take.',
-  },
-];
+export const DEFAULT_DIRECTIONS: ComposeDirection[] = X_DIRECTIONS;
 
 export function normalizeDirections(dirs?: Partial<ComposeDirection>[] | null): ComposeDirection[] {
   if (!Array.isArray(dirs) || dirs.length !== 5) {
@@ -99,32 +59,37 @@ export function buildBatchUser(items: BatchTranslateItem[], targetLang: TargetLa
   return `${body}\n\nTranslate all ${items.length} segments into ${langName} using exact "@@<id>" headers.`;
 }
 
-export function buildComposeSystem(directions: ComposeDirection[], { showNotes = true } = {}): string {
-  const dirs = normalizeDirections(directions);
+export function buildComposeSystem(
+  directions: ComposeDirection[],
+  { showNotes = true, presetId = 'x' as ComposePresetId } = {},
+): string {
+  const preset = COMPOSE_PRESETS[presetId] || COMPOSE_PRESETS.x;
+  const dirs = presetId === 'x' ? normalizeDirections(directions) : directions.length === 5 ? directions : preset.directions;
   const dirList = dirs.map((d, i) => `${i + 1}. ${d.name} (${d.enName}): ${d.prompt}`).join('\n');
   const formatBlock = showNotes
     ? `For each option 1 to 5 in order, output EXACTLY this structure:
 @@<number>
 NOTE: <one short Simplified Chinese phrase (<=18 chars) explaining this version's tone/angle>
 TEXT:
-<the English tweet text>`
+<the English text>`
     : `For each option 1 to 5 in order, output EXACTLY this structure:
 @@<number>
 TEXT:
-<the English tweet text>`;
+<the English text>`;
 
-  return `You are an expert English X (Twitter) ghostwriter and translator for a Chinese speaker who wants to post natural, high-impact English tweets directly on X.
+  const presetRules = preset.craftRules.map((r) => `- ${r}`).join('\n');
 
-Given the user's Chinese draft (and optional context of a tweet being replied to or quoted, plus optional refinement instructions), produce FIVE genuinely distinct English versions corresponding to these 5 directions:
+  return `${preset.roleInstruction}
+
+Given the user's Chinese draft (and optional context of the post/thread/email being replied to, plus optional refinement instructions), produce FIVE genuinely distinct English versions corresponding to these 5 directions:
 ${dirList}
 
 Strict craft rules:
 - Stay faithful to the user's core meaning and facts — do NOT invent fake facts, metrics, or stories.
 - Make the 5 versions clearly different in voice, rhythm, and phrasing (not trivial synonym swaps).
-- Sound 100% native to English X (Twitter): zero translationese, zero stiff essay prose, zero cheesy LinkedIn fluff.
-- Translate Chinese internet slang and memes by cultural effect, never word-for-word.
+${presetRules}
 - Preserve @mentions, URLs, #hashtags, $cashtags, code, numbers, and product/model/company names exactly as written. Do not add unrequested hashtags or spammy emoji.
-- Keep paragraph breaks when natural. Aim to stay within 280 characters unless the Chinese draft itself is a long-form post.
+- Keep paragraph breaks when natural.
 - If the draft already contains English terms or phrases, keep them naturally (fix grammar only if needed).
 - If <post_being_replied_to> is provided, use it ONLY as context so references and tone fit the conversation — never translate, quote, or answer it on your own.
 - If <refinement> is provided, apply that guidance across all 5 directions while still keeping the 5 distinct angles.

@@ -5,6 +5,7 @@ export type TranslationDomain = 'web' | 'subtitle' | 'pdf';
 export type SceneKey = 'web' | 'video' | 'pdf' | 'xCompose';
 export type DisplayMode = 'bilingual' | 'replace';
 export type BilingualStyle = 'soft' | 'border' | 'underline' | 'muted';
+export type ComposePresetId = 'x' | 'github' | 'community' | 'email' | 'general';
 
 export interface ModelProfile {
   id: string;
@@ -36,6 +37,8 @@ export interface WebSettings {
   style: BilingualStyle;
   showFloatingBall: boolean;
   selectionTranslate: boolean;
+  universalCompose: boolean;
+  universalComposeHint: boolean;
   autoDomains: string[];
   excludedDomains: string[];
 }

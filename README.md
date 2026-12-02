@@ -1,28 +1,36 @@
 # Paraline
 
-Open-source **BYOK (Bring Your Own Key)** bilingual AI translator extension for Chrome — built with **Preact + Tailwind CSS + Vite + TypeScript**.
+Open-source **BYOK (Bring Your Own Key) Read & Write Bilingual Extension** for Chrome — built with **Preact + Tailwind CSS + Vite + TypeScript**.
 
-## 4 Core Pillars
+## Why Paraline?
 
-1. **Web Bilingual Translation (`Alt+T`)** — Viewport lazy-loaded bilingual/replace page translation, Shadow DOM floating dock, selection quick-translate, domain auto-translate rules, and IndexedDB local cache.
-2. **Video Bilingual Subtitles** — `MAIN`-world subtitle interceptor for YouTube (`timedtext`) and Bilibili (`bcc`) with a fullscreen-safe bilingual subtitle overlay.
-3. **PDF Bilingual Reader** — Built-in `PDF.js` split-pane reader supporting local drag-and-drop & online PDF URLs, streaming BYOK paragraph translation, and Markdown export.
-4. **X (Twitter) 5-Direction Tweet Composer (`Alt+E`)** — Type Chinese in any X post/reply box, stream 5 distinct native English styles (customizable prompts), refine on the fly, check X weighted char counts, and insert cleanly via Draft.js Fiber bridge.
+Most translation extensions only focus on **reading**. Paraline pairs full BYOK bilingual reading with a **Site-Aware 5-Direction Native English Composer** built for builders, researchers, and global creators:
 
-## BYOK Engine
+1. **Universal Site-Aware 5-Direction English Composer (`Alt+E`)**
+   - **X / Twitter**: Deep Draft.js Fiber bridge, 5 customizable tweet styles (Native Casual / Punchy / Insightful / Witty / Engaging Hook), weighted 280-char counter, optional send interception, and reply-language follow.
+   - **GitHub**: Auto-extracts Issue/PR context — Concise Dev, Polite Maintainer, Structured Issue/RFC, Constructive Code Review, Friendly OSS.
+   - **Reddit / Hacker News / Product Hunt**: Authentic Native, Sharp & Direct, Show HN Builder (zero marketing fluff), Helpful Breakdown, Discussion Starter.
+   - **Gmail / Outlook / LinkedIn**: Warm & Crisp, Executive Brief, Formal & Polished, Friendly Outreach, Polite Pushback.
+   - **Any Website Input**: Press `Alt+E` (or click the Chinese-draft floating hint pill) in any `<textarea>`, `<input>`, or `[contenteditable]` — works seamlessly with React/Vue controlled inputs and rich-text editors.
+2. **Web Bilingual Translation (`Alt+T`)** — Viewport lazy-loaded bilingual/replace page translation, Shadow DOM floating dock, selection quick-translate, domain rules, and IndexedDB local cache.
+3. **Video Bilingual Subtitles** — `MAIN`-world subtitle interceptor for YouTube (`timedtext`) and Bilibili (`bcc`) with a fullscreen-safe bilingual overlay.
+4. **PDF Bilingual Reader** — Built-in `PDF.js` split-pane reader supporting local drag-and-drop & online PDF URLs, streaming BYOK paragraph translation, and Markdown export.
+
+## BYOK Engine & Per-Scene Model Routing
 
 - Supports **Claude (Anthropic)**, **OpenAI**, **Gemini**, **DeepSeek**, **OpenRouter**, and any **OpenAI-compatible custom relay / local Ollama**.
-- **Per-scene model routing**: use a fast/cheap model for Web/Video/PDF reading and a flagship model for X tweet composing.
+- Route **Web / Video / PDF reading** to fast, low-cost models (e.g. Gemini Flash / DeepSeek) and route **5-direction English writing** to flagship models (e.g. Claude Sonnet / GPT-4o).
 - Optional free **Google Translate** fallback when no API key is configured.
-- 100% local — no backend server; keys stay in `chrome.storage.local`.
+- 100% local — no backend server; API keys stay strictly in `chrome.storage.local`.
 
-## Development
+## Development & Packaging
 
 ```bash
 pnpm install
 pnpm run icons
-pnpm run build
-pnpm run test
+pnpm run build     # Build unpacked extension to dist/
+pnpm run zip       # Package release/paraline-v0.1.0.zip for Chrome/Edge Web Store
+pnpm run test      # Run unit tests
 ```
 
 Load `dist/` in Chrome via `chrome://extensions` → **Developer mode** → **Load unpacked**.

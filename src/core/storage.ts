@@ -23,6 +23,8 @@ export function getDefaultSettings(): AppSettings {
       style: 'soft',
       showFloatingBall: true,
       selectionTranslate: true,
+      universalCompose: true,
+      universalComposeHint: true,
       autoDomains: [],
       excludedDomains: [],
     },

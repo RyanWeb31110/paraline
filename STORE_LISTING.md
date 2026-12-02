@@ -7,74 +7,63 @@
 ## 1. 商店基础信息（Store Listing）
 
 ### 中文版（zh_CN）
-- **名称**：`Paraline — BYOK 网页、视频、PDF 与 X 翻译器`
+- **名称**：`Paraline — BYOK 读写双语：全网英译5选 + 网页/视频/PDF`
 - **一句话简介（<=132 字符）**：
-  > 开源 BYOK 双语翻译插件：自带 API Key，无订阅费，一站式支持网页对照、YouTube/B站字幕、PDF 双语阅读与 X 发推英译 5 选。
+  > 自带 API Key 的读写双语神器：在 X、GitHub、Reddit、HN、Gmail 用中文一键生成 5 种母语英文，同时一站式解决网页、视频字幕与 PDF 双语阅读。
 - **详细描述**：
 ```text
-Paraline 是一款面向效率用户的开源 BYOK（Bring Your Own Key）AI 双语翻译扩展。直接使用你自己的模型 API Key（无订阅费、无中间服务器），一站式覆盖网页阅读、视频字幕、PDF 文档与 X 英文发推写作。
+市面上的翻译插件大多只管「读」，不管「写」。Paraline 是一款专为开发者、独立创作者与出海用户打造的开源 BYOK（Bring Your Own Key）读写一体双语扩展——零订阅费、零后端服务器，一把自己的 API Key 打通「母语级英文输出」与「全场景双语阅读」。
 
-核心功能：
-1. 网页双语对照翻译（Alt+T）
-   - 智能识别正文段落，自动跳过代码块与导航栏
-   - 可视区域懒加载 + 本地 IndexedDB 缓存，滚屏和刷新不重复消耗 Token
-   - 支持「双语对照 / 仅译文」切换、4 种译文视觉样式、悬浮快捷球与划词翻译
-   - 支持按域名设置自动翻译白名单
+核心王牌：全网场景自适应「英译 5 选」（Alt+E）
+- 不再只是生硬的“输入框直译”！中文写完草稿，流式并行生成 5 种母语风格供对比挑选，支持一句话微调重译、一键回填输入框
+- 内置 5 大场景预设，自动识别网站并抓取上下文：
+  · X (Twitter)：深度 Draft.js 无损回填 + 地道口语/金句/洞察/玩梗/互动钩子 + X 加权字数统计 + 发送拦截与中文回复跟随
+  · GitHub 工程协作：自动读取 Issue/PR 上下文，生成简洁直给 / 礼貌协作 / 结构化 Issue / 建设性 Code Review / 轻松社区感
+  · Reddit / Hacker News / Product Hunt：去营销味、地道真实网友口吻 / 观点犀利 / Show HN 独立开发者分享
+  · Gmail / Outlook / LinkedIn：自然高效 / 极简快讯 / 正式得体 / 破冰建联 / 温和有边界
+  · 全网任意输入框：按 Alt+E 或点击中文输入气泡随时唤起，支持 React / Vue / contenteditable 无缝填入
 
-2. 视频双语字幕
-   - 支持 YouTube 与 Bilibili 字幕轨实时双语翻译与叠层显示
-   - 兼容全屏播放，支持自定义字号、距底部高度以及双语/仅译文切换
+一站式 BYOK 双语阅读（省去同时装多个插件）：
+1. 网页双语对照（Alt+T）：可视区懒加载 + 本地 IndexedDB 缓存不重复扣费，支持双语/仅译文、4 种样式、划词翻译与域名白名单
+2. 视频双语字幕：支持 YouTube 与 Bilibili 字幕轨实时双语叠层，兼容全屏
+3. 内置 PDF 双语阅读器：拖入本地 PDF 或加载在线链接，左侧原版渲染、右侧流式双语段落 + 导出 Markdown
 
-3. 内置 PDF 双语对照阅读器
-   - 拖入本地 PDF 或粘贴在线 PDF 链接即可阅读
-   - 左侧原版渲染，右侧流式生成 BYOK 双语对照，支持一键导出 Markdown
+分场景 BYOK 模型路由（又快又省钱）：
+- 支持 Claude (Anthropic)、OpenAI、Gemini、DeepSeek、OpenRouter 及任意 OpenAI 兼容中转 / 本机 Ollama
+- 网页/字幕可用便宜高速的 Flash / DeepSeek，英文写作单独指定 Claude Sonnet / GPT-4o
+- 无自有服务器，API Key 仅存本机浏览器；未填 Key 时可选免费 Google 翻译兜底
 
-4. X（Twitter）写推文 · 英译 5 选（Alt+E）
-   - 在发帖框、回复框输入中文，流式生成 5 种风格（地道口语、短平快金句、专业洞察、幽默玩梗、强互动钩子）的地道英文
-   - 支持自定义 5 个方向的 Prompt、微调重生成、回复上下文理解、中文回复跟随与 X 加权字数统计
-   - 点击任一版本直接无缝填入 X 输入框
-
-5. 多套 BYOK 模型与分场景路由
-   - 原生支持 Claude (Anthropic)、OpenAI、Gemini、DeepSeek、OpenRouter 及任意 OpenAI 兼容中转站 / 本机 Ollama
-   - 支持分场景指定模型：网页与字幕用便宜高速的 Flash 模型，写推文单独指定旗舰模型
-   - 无自有服务器，API Key 仅保存在你的浏览器本地；未填 Key 时可选免费 Google 翻译兜底
-
-免责声明：本插件为独立开源项目，与 X Corp. 及各 AI 模型服务商无隶属关系。
+免责声明：本插件为独立开源项目，与 X Corp.、GitHub、Reddit、Google 及各 AI 服务商无隶属关系。
 ```
 
 ### English Version (en)
-- **Name**: `Paraline — AI Web, Video, PDF & X Translator`
+- **Name**: `Paraline — BYOK AI Writing (5-Style) & Bilingual Translator`
 - **Summary (<=132 chars)**:
-  > Open-source BYOK bilingual AI translator for web pages, YouTube/Bilibili subtitles, PDFs, and 5-direction English drafting on X.
+  > Read & Write with your own API keys: 5-style native English composer on X, GitHub, Reddit, HN & Gmail + bilingual Web, Video & PDF.
 - **Description**:
 ```text
-Paraline is an open-source, Bring-Your-Own-Key (BYOK) bilingual AI translator extension with zero subscriptions and zero backend servers. Plug in your own API keys (Claude, OpenAI, Gemini, DeepSeek, OpenRouter, custom relays, or local Ollama) and get fast streaming bilingual translation everywhere you read and write.
+Most translation extensions only help you read. Paraline is an open-source, Bring-Your-Own-Key (BYOK) Read & Write bilingual assistant built for developers, indie makers, and global creators — zero subscriptions, zero backend servers.
 
-Key Features:
-1. Web Bilingual Translation (Alt+T)
-   - Smart paragraph extraction that skips code blocks, navigation, and inputs
-   - Viewport-only lazy translation + local IndexedDB caching to minimize token usage
-   - Switch between Bilingual and Translation-Only modes, 4 visual styles, floating dock, and selection quick-translate
-   - Per-domain auto-translate rules
+Flagship Feature — Site-Aware 5-Direction Native English Composer (Alt+E):
+- Go far beyond rigid literal input-box translation: draft in Chinese and stream 5 genuinely distinct native English versions side-by-side, refine with one sentence, and insert back into the editor in one click.
+- Automatic context & tone presets for where global builders actually write:
+  · X (Twitter): Deep Draft.js bridge, Native Casual / Punchy / Insightful / Witty / Engaging Hook, weighted 280-char counter, optional send interception
+  · GitHub: Auto-reads Issue/PR context — Concise Dev, Polite Maintainer, Structured Issue/RFC, Constructive Code Review, Friendly OSS
+  · Reddit / Hacker News / Product Hunt: Authentic Native, Sharp & Direct, Show HN Builder (zero marketing fluff), Helpful Breakdown, Discussion Starter
+  · Gmail / Outlook / LinkedIn: Warm & Crisp, Executive Brief, Formal & Polished, Friendly Outreach, Polite Pushback
+  · Any Website Input: Press Alt+E in any textarea or contenteditable field (React/Vue/rich-text compatible)
 
-2. Video Bilingual Subtitles
-   - Real-time bilingual subtitle overlay for YouTube and Bilibili
-   - Fullscreen-compatible with customizable font size, vertical offset, and bilingual/translated-only toggle
+All-in-One BYOK Bilingual Reading:
+1. Web Bilingual Translation (Alt+T): Viewport lazy loading + local IndexedDB cache, Bilingual/Replace toggle, 4 visual styles, selection quick-translate, domain rules
+2. Video Bilingual Subtitles: Fullscreen-compatible bilingual subtitle overlay for YouTube and Bilibili
+3. Built-in PDF Bilingual Reader: Drag-and-drop local PDFs or paste online URLs for side-by-side canvas + streaming translation + Markdown export
 
-3. Built-in PDF Bilingual Reader
-   - Drag and drop local PDFs or load online PDF URLs
-   - Side-by-side layout: original PDF canvas on the left, streaming BYOK paragraph translations on the right, with one-click Markdown export
+Per-Scene BYOK Model Routing:
+- Supports Claude, OpenAI, Gemini, DeepSeek, OpenRouter, custom relays, and local Ollama
+- Route Web/Video/PDF reading to fast, affordable models and route 5-style English writing to flagship models
+- 100% local privacy: keys stay in chrome.storage.local; optional Google Translate fallback when no key is set
 
-4. X (Twitter) 5-Direction English Tweet Composer (Alt+E)
-   - Draft in Chinese and stream 5 distinct native English styles (Native Casual, Punchy & Sharp, Insightful & Crisp, Witty & Playful, Engaging & Hook)
-   - Customize all 5 style prompts, refine with follow-up instructions, auto-detect reply context, and track weighted X character counts
-
-5. Multi-Profile BYOK & Per-Scene Model Routing
-   - Use a fast, affordable model (e.g. Gemini Flash or DeepSeek) for web/subtitles and a flagship model (e.g. Claude Sonnet or GPT-4o) for writing on X
-   - Optional Google Translate fallback when no API key is set
-   - 100% local privacy: API keys stay strictly in chrome.storage.local
-
-Note: Paraline is an independent project and is not affiliated with X Corp.
+Note: Paraline is an independent project and is not affiliated with X Corp., GitHub, Reddit, or Google.
 ```
 
 ---

@@ -1,8 +1,9 @@
 import { clearCache, countCacheEntries, getCached, makeCacheKey, setCached } from '@/core/cache';
+import { COMPOSE_PRESETS } from '@/core/compose-presets';
 import { googleTranslate, pingProfile, streamBatchTranslate, streamComposeVariants } from '@/core/llm';
 import { isProfileReady, normalizeProfile } from '@/core/providers';
 import { loadSettings, patchSettings, resolveSceneProfile } from '@/core/storage';
-import type { BatchTranslateItem, ModelProfile, SceneKey, TargetLang, TranslationDomain } from '@/core/types';
+import type { BatchTranslateItem, ComposePresetId, ModelProfile, SceneKey, TargetLang, TranslationDomain } from '@/core/types';
 
 function formatErr(e: unknown): string {
   const msg = String((e as Error)?.message || e || '未知错误');
@@ -329,18 +330,24 @@ chrome.runtime.onConnect.addListener((port) => {
         return;
       }
 
+      const presetId: ComposePresetId =
+        msg.presetId && msg.presetId in COMPOSE_PRESETS ? (msg.presetId as ComposePresetId) : 'x';
+      const directions = presetId === 'x' ? settings.xComposer.directions : COMPOSE_PRESETS[presetId].directions;
+
       const ac = new AbortController();
       controllers.set(req, ac);
       post({
         type: 'meta',
+        presetId,
         profileLabel: profile.label,
         model: profile.model,
-        directions: settings.xComposer.directions,
+        directions,
       });
 
       try {
         await streamComposeVariants(profile, String(msg.draft || ''), {
-          directions: settings.xComposer.directions,
+          presetId,
+          directions,
           context: String(msg.context || ''),
           refinement: String(msg.refinement || ''),
           regenerate: !!msg.regenerate,

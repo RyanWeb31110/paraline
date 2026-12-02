@@ -10,6 +10,7 @@ import { PROVIDERS, normalizeAnthropicUrl, normalizeOpenAIUrl } from './provider
 import type {
   BatchTranslateItem,
   ComposeDirection,
+  ComposePresetId,
   ComposeVariant,
   ModelProfile,
   TargetLang,
@@ -272,6 +273,7 @@ export async function streamComposeVariants(
   profile: ModelProfile,
   draft: string,
   {
+    presetId = 'x' as ComposePresetId,
     directions = DEFAULT_DIRECTIONS,
     context = '',
     refinement = '',
@@ -283,6 +285,7 @@ export async function streamComposeVariants(
     signal: externalSignal,
     firstTokenMs = 15000,
   }: {
+    presetId?: ComposePresetId;
     directions?: ComposeDirection[];
     context?: string;
     refinement?: string;
@@ -295,7 +298,7 @@ export async function streamComposeVariants(
     firstTokenMs?: number;
   },
 ): Promise<void> {
-  const system = buildComposeSystem(directions, { showNotes });
+  const system = buildComposeSystem(directions, { showNotes, presetId });
   const user = buildComposeUser(draft, { context, refinement, regenerate, previous });
   const done = new Set<number>();
 
