@@ -1,0 +1,27 @@
+{
+  "name": "paraline",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Paraline — Open-source BYOK AI translator for Web, Video subtitles, PDF, and 5-direction X tweet composing.",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "icons": "node scripts/generate-icons.mjs"
+  },
+  "dependencies": {
+    "pdfjs-dist": "^5.2.133",
+    "preact": "^10.26.4"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.10.2",
+    "@tailwindcss/vite": "^4.1.4",
+    "@types/chrome": "^0.0.320",
+    "tailwindcss": "^4.1.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vitest": "^3.1.4"
+  }
+}

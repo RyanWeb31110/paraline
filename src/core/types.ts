@@ -1,0 +1,80 @@
+export type ProviderId = 'claude' | 'openai' | 'gemini' | 'deepseek' | 'openrouter' | 'custom';
+export type ApiType = 'anthropic' | 'openai';
+export type TargetLang = 'zh-CN' | 'en' | 'ja' | 'ko' | 'es' | 'fr' | 'de';
+export type TranslationDomain = 'web' | 'subtitle' | 'pdf';
+export type SceneKey = 'web' | 'video' | 'pdf' | 'xCompose';
+export type DisplayMode = 'bilingual' | 'replace';
+export type BilingualStyle = 'soft' | 'border' | 'underline' | 'muted';
+
+export interface ModelProfile {
+  id: string;
+  label: string;
+  provider: ProviderId;
+  apiType: ApiType;
+  base: string;
+  model: string;
+  apiKey: string;
+}
+
+export interface ComposeDirection {
+  id: string;
+  name: string;
+  enName: string;
+  desc: string;
+  prompt: string;
+}
+
+export interface SceneRouting {
+  web: string;
+  video: string;
+  pdf: string;
+  xCompose: string;
+}
+
+export interface WebSettings {
+  displayMode: DisplayMode;
+  style: BilingualStyle;
+  showFloatingBall: boolean;
+  selectionTranslate: boolean;
+  autoDomains: string[];
+  excludedDomains: string[];
+}
+
+export interface VideoSettings {
+  enabled: boolean;
+  bilingual: boolean;
+  fontSize: number;
+  bottomOffset: number;
+}
+
+export interface XComposerSettings {
+  enabled: boolean;
+  interceptSend: boolean;
+  showNotes: boolean;
+  keepOriginal: boolean;
+  replyLang: 'follow' | 'always-en';
+  directions: ComposeDirection[];
+}
+
+export interface AppSettings {
+  targetLang: TargetLang;
+  fallbackToGoogle: boolean;
+  cacheEnabled: boolean;
+  profiles: ModelProfile[];
+  activeProfileId: string;
+  routing: SceneRouting;
+  web: WebSettings;
+  video: VideoSettings;
+  xComposer: XComposerSettings;
+}
+
+export interface BatchTranslateItem {
+  id: number;
+  text: string;
+}
+
+export interface ComposeVariant {
+  note: string;
+  text: string;
+  done?: boolean;
+}

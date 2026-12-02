@@ -1,0 +1,124 @@
+import { DEFAULT_DIRECTIONS, normalizeDirections } from './prompts';
+import { createDefaultProfiles, normalizeProfile, resolveProfile } from './providers';
+import type { AppSettings, ModelProfile, SceneKey } from './types';
+
+const STORAGE_KEY = 'paraline_settings_v1';
+
+export function getDefaultSettings(): AppSettings {
+  const profiles = createDefaultProfiles();
+  return {
+    targetLang: 'zh-CN',
+    fallbackToGoogle: true,
+    cacheEnabled: true,
+    profiles,
+    activeProfileId: profiles[0].id,
+    routing: {
+      web: '',
+      video: '',
+      pdf: '',
+      xCompose: profiles[1]?.id || '',
+    },
+    web: {
+      displayMode: 'bilingual',
+      style: 'soft',
+      showFloatingBall: true,
+      selectionTranslate: true,
+      autoDomains: [],
+      excludedDomains: [],
+    },
+    video: {
+      enabled: true,
+      bilingual: true,
+      fontSize: 20,
+      bottomOffset: 56,
+    },
+    xComposer: {
+      enabled: true,
+      interceptSend: true,
+      showNotes: true,
+      keepOriginal: false,
+      replyLang: 'follow',
+      directions: DEFAULT_DIRECTIONS.map((d) => ({ ...d })),
+    },
+  };
+}
+
+export function normalizeSettings(raw?: Partial<AppSettings> | null): AppSettings {
+  const def = getDefaultSettings();
+  if (!raw || typeof raw !== 'object') return def;
+
+  const profiles =
+    Array.isArray(raw.profiles) && raw.profiles.length > 0
+      ? raw.profiles.map((p, i) => normalizeProfile(p, i))
+      : def.profiles;
+  const activeProfileId = profiles.some((p) => p.id === raw.activeProfileId)
+    ? (raw.activeProfileId as string)
+    : profiles[0].id;
+
+  return {
+    targetLang: raw.targetLang || def.targetLang,
+    fallbackToGoogle: raw.fallbackToGoogle ?? def.fallbackToGoogle,
+    cacheEnabled: raw.cacheEnabled ?? def.cacheEnabled,
+    profiles,
+    activeProfileId,
+    routing: {
+      web: raw.routing?.web ?? def.routing.web,
+      video: raw.routing?.video ?? def.routing.video,
+      pdf: raw.routing?.pdf ?? def.routing.pdf,
+      xCompose: raw.routing?.xCompose ?? def.routing.xCompose,
+    },
+    web: {
+      ...def.web,
+      ...(raw.web || {}),
+      autoDomains: Array.isArray(raw.web?.autoDomains) ? raw.web.autoDomains : def.web.autoDomains,
+      excludedDomains: Array.isArray(raw.web?.excludedDomains) ? raw.web.excludedDomains : def.web.excludedDomains,
+    },
+    video: {
+      ...def.video,
+      ...(raw.video || {}),
+    },
+    xComposer: {
+      ...def.xComposer,
+      ...(raw.xComposer || {}),
+      directions: normalizeDirections(raw.xComposer?.directions),
+    },
+  };
+}
+
+export async function loadSettings(): Promise<AppSettings> {
+  const res = await chrome.storage.local.get(STORAGE_KEY);
+  const settings = normalizeSettings(res[STORAGE_KEY] as Partial<AppSettings> | undefined);
+  if (!res[STORAGE_KEY]) {
+    chrome.storage.local.set({ [STORAGE_KEY]: settings }).catch(() => {});
+  }
+  return settings;
+}
+
+export async function saveSettings(next: AppSettings): Promise<AppSettings> {
+  const normalized = normalizeSettings(next);
+  await chrome.storage.local.set({ [STORAGE_KEY]: normalized });
+  return normalized;
+}
+
+export async function patchSettings(updater: (prev: AppSettings) => AppSettings): Promise<AppSettings> {
+  const prev = await loadSettings();
+  return saveSettings(updater(prev));
+}
+
+export function onSettingsChanged(cb: (next: AppSettings) => void): () => void {
+  const listener = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+    if (area !== 'local' || !changes[STORAGE_KEY]) return;
+    cb(normalizeSettings(changes[STORAGE_KEY].newValue as Partial<AppSettings>));
+  };
+  chrome.storage.onChanged.addListener(listener);
+  return () => chrome.storage.onChanged.removeListener(listener);
+}
+
+export function resolveSceneProfile(
+  settings: AppSettings,
+  scene: SceneKey,
+  overrideProfileId?: string,
+): ModelProfile | null {
+  const routedId = overrideProfileId || settings.routing[scene] || settings.activeProfileId;
+  return resolveProfile(settings.profiles, routedId, settings.activeProfileId);
+}

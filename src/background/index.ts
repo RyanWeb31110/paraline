@@ -1,0 +1,364 @@
+import { clearCache, countCacheEntries, getCached, makeCacheKey, setCached } from '@/core/cache';
+import { googleTranslate, pingProfile, streamBatchTranslate, streamComposeVariants } from '@/core/llm';
+import { isProfileReady, normalizeProfile } from '@/core/providers';
+import { loadSettings, patchSettings, resolveSceneProfile } from '@/core/storage';
+import type { BatchTranslateItem, ModelProfile, SceneKey, TargetLang, TranslationDomain } from '@/core/types';
+
+function formatErr(e: unknown): string {
+  const msg = String((e as Error)?.message || e || '未知错误');
+  if (/Failed to fetch|NetworkError/i.test(msg)) {
+    return '网络请求失败（请检查接口地址、代理，或在设置页点「测试连接」授予该域名权限）';
+  }
+  return msg.slice(0, 220);
+}
+
+// ---------------- Context Menus & Keyboard Command ----------------
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({
+      id: 'paraline-toggle-web',
+      title: 'Paraline：翻译 / 还原当前网页',
+      contexts: ['page', 'selection'],
+    });
+    chrome.contextMenus.create({
+      id: 'paraline-open-pdf',
+      title: 'Paraline：打开 PDF 双语阅读器',
+      contexts: ['page', 'link'],
+    });
+  });
+});
+
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId === 'paraline-toggle-web' && tab?.id) {
+    chrome.tabs.sendMessage(tab.id, { type: 'paraline:toggle-web' }).catch(() => {});
+  } else if (info.menuItemId === 'paraline-open-pdf') {
+    const candidate = info.linkUrl || info.pageUrl || '';
+    const isPdf = /\.pdf(\?|#|$)/i.test(candidate);
+    const url = chrome.runtime.getURL(
+      isPdf ? `pdf-viewer.html?url=${encodeURIComponent(candidate)}` : 'pdf-viewer.html',
+    );
+    chrome.tabs.create({ url });
+  }
+});
+
+chrome.commands.onCommand.addListener(async (command) => {
+  if (command !== 'toggle-page-translate') return;
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (tab?.id) {
+    chrome.tabs.sendMessage(tab.id, { type: 'paraline:toggle-web' }).catch(() => {});
+  }
+});
+
+// ---------------- One-shot Runtime Messages ----------------
+async function handleMessage(msg: Record<string, unknown>) {
+  const settings = await loadSettings();
+
+  if (msg.type === 'getProfiles') {
+    const scene = (msg.scene as SceneKey) || 'xCompose';
+    const preferred = settings.routing[scene] || settings.activeProfileId;
+    return {
+      profiles: settings.profiles.map((p) => ({
+        id: p.id,
+        label: p.label,
+        provider: p.provider,
+        model: p.model,
+        ready: isProfileReady(p),
+      })),
+      activeProfileId: settings.profiles.some((p) => p.id === preferred) ? preferred : settings.activeProfileId,
+      directions: settings.xComposer.directions,
+    };
+  }
+
+  if (msg.type === 'setSceneProfile') {
+    const scene = msg.scene as SceneKey | undefined;
+    const profileId = String(msg.profileId || '');
+    if (!settings.profiles.some((p) => p.id === profileId)) {
+      return { ok: false, error: '模型配置不存在' };
+    }
+    await patchSettings((prev) => ({
+      ...prev,
+      activeProfileId: scene ? prev.activeProfileId : profileId,
+      routing: scene ? { ...prev.routing, [scene]: profileId } : prev.routing,
+    }));
+    return { ok: true };
+  }
+
+  if (msg.type === 'pingProfile') {
+    const raw = msg.profile as Partial<ModelProfile> | undefined;
+    const candidate = raw ? normalizeProfile(raw, 0) : resolveSceneProfile(settings, 'web', msg.profileId as string);
+    if (!isProfileReady(candidate)) {
+      return { ok: false, error: '请填写完整的接口地址（Base URL）、模型名称和 API Key（本机 Ollama 可留空 Key）' };
+    }
+    try {
+      const res = await pingProfile(candidate);
+      return { ok: true, ...res, model: candidate.model, label: candidate.label };
+    } catch (err) {
+      return { ok: false, error: formatErr(err) };
+    }
+  }
+
+  if (msg.type === 'translateQuick') {
+    const text = String(msg.text || '').trim();
+    const targetLang = (msg.targetLang as TargetLang) || settings.targetLang;
+    if (!text) return { ok: false, error: '内容为空' };
+    const profile = resolveSceneProfile(settings, 'web');
+    const modelTag = profile ? `${profile.provider}:${profile.model}` : 'google';
+    const key = makeCacheKey(text, targetLang, 'web', modelTag);
+    if (settings.cacheEnabled) {
+      const hit = await getCached(key);
+      if (hit) return { ok: true, text: hit, engine: `${modelTag} (cache)` };
+    }
+    if (profile) {
+      try {
+        let out = '';
+        await streamBatchTranslate(profile, [{ id: 1, text }], {
+          targetLang,
+          domain: 'web',
+          onItem: (_id, translated) => {
+            out = translated;
+          },
+        });
+        if (out) {
+          if (settings.cacheEnabled) await setCached(key, out);
+          return { ok: true, text: out, engine: profile.label };
+        }
+      } catch (err) {
+        if (!settings.fallbackToGoogle) return { ok: false, error: formatErr(err) };
+      }
+    }
+    if (settings.fallbackToGoogle) {
+      try {
+        const g = await googleTranslate(text, targetLang);
+        return { ok: true, text: g, engine: 'Google Translate' };
+      } catch (err) {
+        return { ok: false, error: formatErr(err) };
+      }
+    }
+    return { ok: false, error: '尚未配置 BYOK 模型，请在 Paraline 设置页添加 API Key' };
+  }
+
+  if (msg.type === 'cacheStats') {
+    return { count: await countCacheEntries() };
+  }
+
+  if (msg.type === 'clearCache') {
+    await clearCache();
+    return { ok: true };
+  }
+
+  if (msg.type === 'openOptions') {
+    await chrome.runtime.openOptionsPage();
+    return { ok: true };
+  }
+
+  if (msg.type === 'openPdfViewer') {
+    const pdfUrl = msg.url ? `?url=${encodeURIComponent(String(msg.url))}` : '';
+    await chrome.tabs.create({ url: chrome.runtime.getURL(`pdf-viewer.html${pdfUrl}`) });
+    return { ok: true };
+  }
+
+  return { error: 'Unknown message type' };
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  handleMessage((msg || {}) as Record<string, unknown>).then(sendResponse, (e) =>
+    sendResponse({ ok: false, error: formatErr(e) }),
+  );
+  return true;
+});
+
+// ---------------- Long-lived Streaming Ports ----------------
+chrome.runtime.onConnect.addListener((port) => {
+  // 1. Streaming batch translator for Web / Video subtitles / PDF
+  if (port.name === 'paraline-batch') {
+    const controllers = new Map<number, AbortController>();
+    const abortAll = () => {
+      for (const ac of controllers.values()) ac.abort();
+      controllers.clear();
+    };
+    port.onDisconnect.addListener(abortAll);
+
+    port.onMessage.addListener(async (msg) => {
+      if (msg.type === 'cancel') {
+        if (typeof msg.req === 'number' && controllers.has(msg.req)) {
+          controllers.get(msg.req)?.abort();
+          controllers.delete(msg.req);
+        } else {
+          abortAll();
+        }
+        return;
+      }
+      if (msg.type !== 'batch') return;
+
+      const req = Number(msg.req || 0);
+      const domain: TranslationDomain = msg.domain === 'subtitle' || msg.domain === 'pdf' ? msg.domain : 'web';
+      const scene: SceneKey = domain === 'subtitle' ? 'video' : domain === 'pdf' ? 'pdf' : 'web';
+      const items: BatchTranslateItem[] = Array.isArray(msg.items) ? msg.items : [];
+      const settings = await loadSettings();
+      const targetLang: TargetLang = (msg.targetLang as TargetLang) || settings.targetLang;
+      const profile = resolveSceneProfile(settings, scene, msg.profileId);
+
+      const post = (payload: Record<string, unknown>) => {
+        try {
+          port.postMessage({ req, ...payload });
+        } catch {}
+      };
+
+      const sent = new Set<number>();
+      const modelTag = profile ? `${profile.provider}:${profile.model}` : 'google';
+      const keyById = new Map<number, string>();
+
+      // Cache check first
+      const uncached: BatchTranslateItem[] = [];
+      for (const it of items) {
+        const key = makeCacheKey(it.text, targetLang, domain, modelTag);
+        keyById.set(it.id, key);
+        if (settings.cacheEnabled) {
+          const cached = await getCached(key);
+          if (cached) {
+            sent.add(it.id);
+            post({ type: 'item', id: it.id, text: cached, cached: true });
+            continue;
+          }
+        }
+        uncached.push(it);
+      }
+
+      if (uncached.length === 0) {
+        post({ type: 'done', engine: `${modelTag} (cache)` });
+        return;
+      }
+
+      const ac = new AbortController();
+      controllers.set(req, ac);
+      let streamError = '';
+
+      if (profile) {
+        try {
+          await streamBatchTranslate(profile, uncached, {
+            targetLang,
+            domain,
+            signal: ac.signal,
+            onPartial: (id, text) => {
+              if (!sent.has(id)) post({ type: 'partial', id, text });
+            },
+            onItem: (id, text) => {
+              if (sent.has(id)) return;
+              sent.add(id);
+              post({ type: 'item', id, text });
+              if (settings.cacheEnabled) {
+                const k = keyById.get(id);
+                if (k) void setCached(k, text);
+              }
+            },
+          });
+        } catch (err) {
+          if (ac.signal.aborted || (err as Error)?.name === 'AbortError') {
+            controllers.delete(req);
+            return;
+          }
+          streamError = `${profile.label}: ${formatErr(err)}`;
+        }
+      } else {
+        streamError = '未配置 BYOK 模型';
+      }
+
+      // Fallback to Google Translate for any remaining untranslated items if enabled
+      const missing = uncached.filter((it) => !sent.has(it.id));
+      if (missing.length > 0 && settings.fallbackToGoogle && !ac.signal.aborted) {
+        await Promise.all(
+          missing.map(async (it) => {
+            try {
+              const g = await googleTranslate(it.text, targetLang);
+              if (g && !sent.has(it.id)) {
+                sent.add(it.id);
+                post({ type: 'item', id: it.id, text: g, fallback: true });
+              }
+            } catch {}
+          }),
+        );
+      }
+
+      controllers.delete(req);
+      const stillMissing = items.filter((it) => !sent.has(it.id));
+      post({
+        type: 'done',
+        engine: profile ? profile.label : 'Google Translate',
+        error: stillMissing.length > 0 ? streamError || '部分段落翻译失败' : streamError && !profile ? undefined : undefined,
+      });
+    });
+    return;
+  }
+
+  // 2. Streaming 5-direction X tweet composer
+  if (port.name === 'paraline-compose') {
+    const controllers = new Map<number, AbortController>();
+    const cancelAll = () => {
+      for (const ac of controllers.values()) ac.abort();
+      controllers.clear();
+    };
+    port.onDisconnect.addListener(cancelAll);
+
+    port.onMessage.addListener(async (msg) => {
+      if (msg.type === 'cancel') {
+        if (typeof msg.req === 'number' && controllers.has(msg.req)) {
+          controllers.get(msg.req)?.abort();
+          controllers.delete(msg.req);
+        } else {
+          cancelAll();
+        }
+        return;
+      }
+      if (msg.type !== 'compose') return;
+
+      const req = Number(msg.req || 0);
+      const post = (payload: Record<string, unknown>) => {
+        try {
+          port.postMessage({ req, ...payload });
+        } catch {}
+      };
+      const settings = await loadSettings();
+      const profile = resolveSceneProfile(settings, 'xCompose', msg.profileId);
+
+      if (!profile) {
+        post({
+          type: 'error',
+          code: 'NO_CONFIG',
+          error: '还没有可用的 BYOK 模型配置，请点击插件图标 → 设置页填写 API Key。',
+        });
+        return;
+      }
+
+      const ac = new AbortController();
+      controllers.set(req, ac);
+      post({
+        type: 'meta',
+        profileLabel: profile.label,
+        model: profile.model,
+        directions: settings.xComposer.directions,
+      });
+
+      try {
+        await streamComposeVariants(profile, String(msg.draft || ''), {
+          directions: settings.xComposer.directions,
+          context: String(msg.context || ''),
+          refinement: String(msg.refinement || ''),
+          regenerate: !!msg.regenerate,
+          previous: Array.isArray(msg.previous) ? msg.previous : [],
+          showNotes: settings.xComposer.showNotes,
+          signal: ac.signal,
+          onPartial: (idx, variant) => post({ type: 'partial', idx, ...variant }),
+          onItem: (idx, variant) => post({ type: 'item', idx, ...variant }),
+        });
+        if (!ac.signal.aborted) {
+          post({ type: 'done', profileLabel: profile.label, model: profile.model });
+        }
+      } catch (err) {
+        if (ac.signal.aborted || (err as Error)?.name === 'AbortError') return;
+        post({ type: 'error', error: `${profile.label}：${formatErr(err)}` });
+      } finally {
+        controllers.delete(req);
+      }
+    });
+  }
+});
