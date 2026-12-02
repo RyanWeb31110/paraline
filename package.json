@@ -7,6 +7,7 @@
   "license": "MIT",
   "scripts": {
     "build": "node scripts/build.mjs",
+    "zip": "pnpm run build && node scripts/pack.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "icons": "node scripts/generate-icons.mjs"

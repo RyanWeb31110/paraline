@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "Paraline — BYOK 网页、视频、PDF 与 X 翻译器"
+  },
+  "extShortName": {
+    "message": "Paraline"
+  },
+  "extDesc": {
+    "message": "开源 BYOK 双语翻译插件：支持全网页对照、YouTube/B站双语字幕、PDF 双语阅读与 X 发推英译 5 选。"
+  }
+}

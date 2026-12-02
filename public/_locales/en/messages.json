@@ -1,0 +1,11 @@
+{
+  "extName": {
+    "message": "Paraline — AI Web, Video, PDF & X Translator"
+  },
+  "extShortName": {
+    "message": "Paraline"
+  },
+  "extDesc": {
+    "message": "Open-source BYOK bilingual translator for Web pages, Video subtitles, PDFs, plus 5-direction English tweet composing on X."
+  }
+}
