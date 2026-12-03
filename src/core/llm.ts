@@ -7,8 +7,20 @@ import {
   buildComposeSystem,
   buildComposeUser,
 } from './prompts';
-import { PROVIDERS, normalizeAnthropicUrl, normalizeOpenAIUrl } from './providers';
+import {
+  PROVIDERS,
+  filterChatModels,
+  inferApiType,
+  isLocalEndpoint,
+  normalizeAnthropicModelsUrl,
+  normalizeAnthropicUrl,
+  normalizeGeminiGenerateUrl,
+  normalizeGeminiModelsUrl,
+  normalizeOpenAIModelsUrl,
+  normalizeOpenAIUrl,
+} from './providers';
 import type {
+  ApiType,
   BatchTranslateItem,
   ComposeDirection,
   ComposePresetId,
@@ -32,6 +44,7 @@ interface CallOptions {
   useCache?: boolean;
 }
 
+// ---------------- Anthropic Native REST & SSE ----------------
 export async function anthropicCall(
   cfg: ModelProfile,
   system: string,
@@ -111,6 +124,94 @@ export async function anthropicCall(
   return full;
 }
 
+// ---------------- Google Gemini Native REST & SSE ----------------
+interface GeminiPart {
+  text?: string;
+  thought?: boolean;
+}
+interface GeminiResponsePayload {
+  candidates?: Array<{
+    content?: { parts?: GeminiPart[] };
+    finishReason?: string;
+  }>;
+  error?: { message?: string };
+}
+
+function extractGeminiText(payload: GeminiResponsePayload): string {
+  const parts = payload.candidates?.[0]?.content?.parts || [];
+  return parts
+    .filter((p) => !p.thought && typeof p.text === 'string')
+    .map((p) => p.text || '')
+    .join('');
+}
+
+export async function geminiCall(
+  cfg: ModelProfile,
+  system: string,
+  user: string,
+  opts: CallOptions = {},
+): Promise<string> {
+  const { stream = false, signal, onText, maxTokens = 4096, temperature } = opts;
+  const url = normalizeGeminiGenerateUrl(cfg.base || PROVIDERS.gemini.base, cfg.model, stream);
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (cfg.apiKey) headers['x-goog-api-key'] = cfg.apiKey;
+
+  const generationConfig: Record<string, unknown> = {
+    maxOutputTokens: maxTokens,
+  };
+  if (typeof temperature === 'number') generationConfig.temperature = temperature;
+
+  const body: Record<string, unknown> = {
+    systemInstruction: { parts: [{ text: system }] },
+    contents: [{ role: 'user', parts: [{ text: user }] }],
+    generationConfig,
+  };
+
+  const r = await fetch(url, { method: 'POST', signal, headers, body: JSON.stringify(body) });
+  if (!r.ok) {
+    const t = await r.text().catch(() => '');
+    const err: HttpError = new Error(`${r.status} ${t.slice(0, 220)}`);
+    err.status = r.status;
+    throw err;
+  }
+  if (!stream) {
+    const j = (await r.json()) as GeminiResponsePayload;
+    if (j.error?.message) throw new Error(j.error.message);
+    return extractGeminiText(j).trim();
+  }
+
+  const reader = r.body?.getReader();
+  if (!reader) return '';
+  const dec = new TextDecoder();
+  let rest = '';
+  let full = '';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    rest += dec.decode(value, { stream: true });
+    const lines = rest.split(/\r?\n/);
+    rest = lines.pop() ?? '';
+    for (const line of lines) {
+      const m = line.match(/^data:\s*(.*)$/);
+      if (!m || !m[1] || m[1] === '[DONE]') continue;
+      let j: GeminiResponsePayload;
+      try {
+        j = JSON.parse(m[1]);
+      } catch {
+        continue;
+      }
+      if (j.error?.message) throw new Error(j.error.message);
+      const chunk = extractGeminiText(j);
+      if (chunk) {
+        full += chunk;
+        onText?.(chunk);
+      }
+    }
+  }
+  return full;
+}
+
+// ---------------- OpenAI Native / Compatible REST & SSE ----------------
 export async function openaiCall(
   cfg: ModelProfile,
   system: string,
@@ -175,6 +276,161 @@ export async function openaiCall(
   return full;
 }
 
+// ---------------- Auto-Detect Protocol & Fetch Models (0 Token Cost) ----------------
+export interface DiscoverResult {
+  ok: boolean;
+  apiType: ApiType;
+  models: string[];
+  detectedBy: 'probe' | 'heuristic';
+  error?: string;
+}
+
+async function fetchJsonWithTimeout(url: string, headers: Record<string, string>, ms = 9000) {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), ms);
+  try {
+    const r = await fetch(url, { method: 'GET', headers, signal: ac.signal });
+    const text = await r.text().catch(() => '');
+    let json: unknown = null;
+    try {
+      json = text ? JSON.parse(text) : null;
+    } catch {}
+    return { ok: r.ok, status: r.status, json, text };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function probeGemini(base: string, apiKey: string) {
+  const url = normalizeGeminiModelsUrl(base);
+  const headers: Record<string, string> = {};
+  if (apiKey) headers['x-goog-api-key'] = apiKey;
+  const res = await fetchJsonWithTimeout(url, headers);
+  if (!res.ok) return { ok: false as const, status: res.status, text: res.text };
+  const payload = res.json as {
+    models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+  } | null;
+  if (!payload || !Array.isArray(payload.models)) {
+    return { ok: false as const, status: 422, text: 'Not a Gemini models response' };
+  }
+  const ids = payload.models
+    .filter((m) => !m.supportedGenerationMethods || m.supportedGenerationMethods.includes('generateContent'))
+    .map((m) => String(m.name || '').replace(/^models\//, ''))
+    .filter(Boolean);
+  return { ok: true as const, models: filterChatModels(ids) };
+}
+
+async function probeAnthropic(base: string, apiKey: string) {
+  const url = normalizeAnthropicModelsUrl(base);
+  const headers: Record<string, string> = {
+    'anthropic-version': '2023-06-01',
+    'anthropic-dangerous-direct-browser-access': 'true',
+  };
+  if (apiKey) headers['x-api-key'] = apiKey;
+  const res = await fetchJsonWithTimeout(url, headers);
+  if (!res.ok) return { ok: false as const, status: res.status, text: res.text };
+  const payload = res.json as { data?: Array<{ id?: string }> } | null;
+  if (!payload || !Array.isArray(payload.data)) {
+    return { ok: false as const, status: 422, text: 'Not an Anthropic models response' };
+  }
+  const ids = payload.data.map((m) => String(m.id || '')).filter(Boolean);
+  return { ok: true as const, models: filterChatModels(ids) };
+}
+
+async function probeOpenAI(base: string, apiKey: string) {
+  const url = normalizeOpenAIModelsUrl(base);
+  const headers: Record<string, string> = {};
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  const res = await fetchJsonWithTimeout(url, headers);
+  if (res.ok) {
+    const payload = res.json as { data?: Array<{ id?: string }>; models?: Array<{ name?: string }> } | null;
+    if (payload && Array.isArray(payload.data)) {
+      const ids = payload.data.map((m) => String(m.id || '')).filter(Boolean);
+      return { ok: true as const, models: filterChatModels(ids) };
+    }
+    if (payload && Array.isArray(payload.models)) {
+      const ids = payload.models.map((m) => String(m.name || '')).filter(Boolean);
+      return { ok: true as const, models: filterChatModels(ids) };
+    }
+  }
+  // Ollama native /api/tags fallback on localhost
+  if (isLocalEndpoint(base)) {
+    try {
+      const origin = new URL(base).origin;
+      const ollama = await fetchJsonWithTimeout(`${origin}/api/tags`, {});
+      const payload = ollama.json as { models?: Array<{ name?: string }> } | null;
+      if (ollama.ok && payload && Array.isArray(payload.models)) {
+        const ids = payload.models.map((m) => String(m.name || '')).filter(Boolean);
+        return { ok: true as const, models: filterChatModels(ids) };
+      }
+    } catch {}
+  }
+  return { ok: false as const, status: res.status, text: res.text };
+}
+
+export async function discoverEndpoint(base: string, apiKey: string): Promise<DiscoverResult> {
+  const cleanBase = String(base || '').trim();
+  const cleanKey = String(apiKey || '').trim();
+  const inferred = inferApiType(cleanBase, cleanKey);
+  if (!cleanBase) {
+    return { ok: false, apiType: inferred, models: [], detectedBy: 'heuristic', error: 'Missing Base URL' };
+  }
+  if (!cleanKey && !isLocalEndpoint(cleanBase)) {
+    return { ok: false, apiType: inferred, models: [], detectedBy: 'heuristic', error: 'Missing API Key' };
+  }
+
+  // Order probes so native protocol for the URL/key is always attempted first
+  const order: ApiType[] =
+    inferred === 'anthropic'
+      ? ['anthropic', 'openai', 'gemini']
+      : inferred === 'gemini'
+        ? ['gemini', 'openai', 'anthropic']
+        : ['openai', 'anthropic', 'gemini'];
+
+  let authError = '';
+  let networkError = '';
+
+  for (const proto of order) {
+    try {
+      const res =
+        proto === 'gemini'
+          ? await probeGemini(cleanBase, cleanKey)
+          : proto === 'anthropic'
+            ? await probeAnthropic(cleanBase, cleanKey)
+            : await probeOpenAI(cleanBase, cleanKey);
+      if (res.ok) {
+        return { ok: true, apiType: proto, models: res.models, detectedBy: 'probe' };
+      }
+      if ((res.status === 401 || res.status === 403) && !authError) {
+        authError = `${res.status} ${String(res.text || 'Invalid API Key').slice(0, 140)}`;
+      }
+    } catch (err) {
+      if (!networkError) networkError = String((err as Error)?.message || err);
+    }
+  }
+
+  if (authError) {
+    return { ok: false, apiType: inferred, models: [], detectedBy: 'heuristic', error: authError };
+  }
+  if (networkError && /Failed to fetch|NetworkError/i.test(networkError)) {
+    return { ok: false, apiType: inferred, models: [], detectedBy: 'heuristic', error: networkError };
+  }
+  // Endpoint is reachable or disabled /models — gracefully fall back to heuristic protocol so user can pick/type model
+  return { ok: true, apiType: inferred, models: [], detectedBy: 'heuristic' };
+}
+
+// ---------------- Unified Model Runner & High-Level Streams ----------------
+async function callModel(
+  profile: ModelProfile,
+  system: string,
+  user: string,
+  opts: CallOptions,
+): Promise<string> {
+  if (profile.apiType === 'anthropic') return anthropicCall(profile, system, user, opts);
+  if (profile.apiType === 'gemini') return geminiCall(profile, system, user, opts);
+  return openaiCall(profile, system, user, opts);
+}
+
 async function withParamFallback<T>(
   run: (extra: Record<string, unknown>, limitMs: number, allowOptional: boolean) => Promise<T>,
   firstExtra: Record<string, unknown>,
@@ -219,7 +475,7 @@ export async function streamBatchTranslate(
   const system = buildBatchSystem(targetLang, domain);
   const user = buildBatchUser(items, targetLang);
   const done = new Set<number>();
-  const fastExtra = PROVIDERS[profile.provider]?.fastExtra || {};
+  const fastExtra = profile.apiType === 'openai' ? PROVIDERS[profile.provider]?.fastExtra || {} : {};
 
   const runAttempt = async (extra: Record<string, unknown>, limitMs: number, allowOptional: boolean) => {
     if (done.size >= items.length) return;
@@ -239,24 +495,14 @@ export async function streamBatchTranslate(
       parser.push(chunk);
     };
     try {
-      if (profile.apiType === 'anthropic') {
-        await anthropicCall(profile, system, user, {
-          stream: true,
-          signal: ac.signal,
-          onText,
-          extra,
-          maxTokens: 6000,
-          useCache: allowOptional,
-        });
-      } else {
-        await openaiCall(profile, system, user, {
-          stream: true,
-          signal: ac.signal,
-          onText,
-          extra,
-          maxTokens: 6000,
-        });
-      }
+      await callModel(profile, system, user, {
+        stream: true,
+        signal: ac.signal,
+        onText,
+        extra,
+        maxTokens: 6000,
+        useCache: allowOptional,
+      });
       parser.end();
     } finally {
       clearTimeout(timer);
@@ -326,26 +572,15 @@ export async function streamComposeVariants(
     };
     try {
       const temperature = allowTemp ? (regenerate ? 0.9 : 0.75) : undefined;
-      if (profile.apiType === 'anthropic') {
-        await anthropicCall(profile, system, user, {
-          stream: true,
-          signal: ac.signal,
-          onText,
-          extra,
-          maxTokens: 3200,
-          temperature,
-          useCache: allowTemp,
-        });
-      } else {
-        await openaiCall(profile, system, user, {
-          stream: true,
-          signal: ac.signal,
-          onText,
-          extra,
-          maxTokens: 3200,
-          temperature,
-        });
-      }
+      await callModel(profile, system, user, {
+        stream: true,
+        signal: ac.signal,
+        onText,
+        extra,
+        maxTokens: 3200,
+        temperature,
+        useCache: allowTemp,
+      });
       parser.end();
     } finally {
       clearTimeout(timer);
@@ -358,7 +593,7 @@ export async function streamComposeVariants(
     retryOnBadRequest: true,
   });
   if (done.size === 0) {
-    throw new Error('模型未按预期返回 5 个翻译方向，请检查模型名称或重试');
+    throw new Error('Model did not return 5 formatted variations. Please check the model ID or retry.');
   }
 }
 
@@ -369,11 +604,13 @@ export async function pingProfile(profile: ModelProfile): Promise<{ sample: stri
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), 20000);
   try {
-    const sample =
-      profile.apiType === 'anthropic'
-        ? await anthropicCall(profile, sys, user, { stream: false, signal: ac.signal, maxTokens: 128, useCache: false })
-        : await openaiCall(profile, sys, user, { stream: false, signal: ac.signal, maxTokens: 128 });
-    if (!sample) throw new Error('模型返回为空');
+    const sample = await callModel(profile, sys, user, {
+      stream: false,
+      signal: ac.signal,
+      maxTokens: 128,
+      useCache: false,
+    });
+    if (!sample) throw new Error('Empty response from model');
     return { sample: sample.slice(0, 100), ms: Date.now() - t0 };
   } finally {
     clearTimeout(timer);

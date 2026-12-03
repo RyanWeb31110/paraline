@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { COMPOSE_PRESETS } from '@/core/compose-presets';
 import {
   UI_LANG_OPTIONS,
@@ -11,7 +11,14 @@ import {
 } from '@/core/i18n';
 import { SUPPORTED_LANGS } from '@/core/languages';
 import { DEFAULT_DIRECTIONS } from '@/core/prompts';
-import { PROVIDERS, isProfileReady, normalizeProfile } from '@/core/providers';
+import {
+  PROVIDERS,
+  inferApiType,
+  isBuiltinHost,
+  isLocalEndpoint,
+  isProfileReady,
+  normalizeProfile,
+} from '@/core/providers';
 import {
   DEFAULT_SHORTCUTS,
   captureShortcutFromEvent,
@@ -32,6 +39,7 @@ import type {
   TargetLang,
   UiLang,
 } from '@/core/types';
+import { ModelCombobox } from './ModelCombobox';
 
 type TabKey = 'models' | 'web' | 'media' | 'x';
 type ShortcutSlot = 'toggleWeb' | 'openCompose';
@@ -44,6 +52,11 @@ export function OptionsApp() {
   const [recordingSlot, setRecordingSlot] = useState<ShortcutSlot | null>(null);
   const [pingResult, setPingResult] = useState<Record<string, { ok: boolean; msg: string }>>({});
   const [pingingId, setPingingId] = useState('');
+  const [detectedModels, setDetectedModels] = useState<Record<string, string[]>>({});
+  const [detectStatus, setDetectStatus] = useState<Record<string, { ok: boolean; msg: string }>>({});
+  const [detectingId, setDetectingId] = useState('');
+  const [showProtoOverride, setShowProtoOverride] = useState(false);
+  const autoDetectSigRef = useRef<Record<string, string>>({});
   const [cacheCount, setCacheCount] = useState<number>(0);
   const [savedToast, setSavedToast] = useState('');
 
@@ -85,27 +98,128 @@ export function OptionsApp() {
     setSettings(next);
     const saved = await saveSettings(next);
     setSettings(saved);
-    const t = createTranslator(saved.uiLang);
-    setSavedToast(toast || t('saved'));
+    const tLocal = createTranslator(saved.uiLang);
+    setSavedToast(toast || tLocal('saved'));
     window.setTimeout(() => setSavedToast(''), 1800);
   }
 
-  if (!settings) {
-    return <div class="p-8 text-sm text-slate-500">Loading…</div>;
-  }
+  const editingProfile = settings
+    ? settings.profiles.find((p) => p.id === editingId) || settings.profiles[0]
+    : undefined;
 
-  const t = createTranslator(settings.uiLang);
-  const resolvedUi = resolveUiLang(settings.uiLang);
-  const isZhUi = resolvedUi === 'zh-CN' || resolvedUi === 'zh-TW';
-  const mac = isMacOS();
-  const composeKeyLabel = formatShortcut(settings.shortcuts.openCompose, mac) || (mac ? '⌥E' : 'Alt+E');
-  const editingProfile = settings.profiles.find((p) => p.id === editingId) || settings.profiles[0];
+  const t = createTranslator(settings?.uiLang);
+
+  const protocolLabel = (apiType: ApiType) =>
+    apiType === 'anthropic'
+      ? t('protocolAnthropic')
+      : apiType === 'gemini'
+        ? t('protocolGemini')
+        : t('protocolOpenAI');
 
   function updateProfile(id: string, patch: Partial<ModelProfile>) {
     if (!settings) return;
     const profiles = settings.profiles.map((p) => (p.id === id ? { ...p, ...patch } : p));
     void commit({ ...settings, profiles });
   }
+
+  async function runDiscover(profile: ModelProfile, { requestPerm = false } = {}) {
+    const base = profile.base.trim();
+    const apiKey = profile.apiKey.trim();
+    if (!base) return;
+    if (!apiKey && !isLocalEndpoint(base)) return;
+
+    setDetectingId(profile.id);
+    setDetectStatus((prev) => ({ ...prev, [profile.id]: { ok: true, msg: t('detectingModels') } }));
+    try {
+      if (requestPerm) {
+        try {
+          const origin = new URL(base).origin + '/*';
+          await chrome.permissions.request({ origins: [origin] });
+        } catch {}
+      }
+      const res = (await chrome.runtime.sendMessage({
+        type: 'discoverModels',
+        base,
+        apiKey,
+      })) as {
+        ok?: boolean;
+        apiType?: ApiType;
+        models?: string[];
+        detectedBy?: 'probe' | 'heuristic';
+        error?: string;
+      };
+
+      if (res?.ok && res.apiType) {
+        const models = Array.isArray(res.models) ? res.models : [];
+        setDetectedModels((prev) => ({ ...prev, [profile.id]: models }));
+        const nextProto = res.apiType;
+        const nextModel = !profile.model.trim() && models.length > 0 ? models[0] : profile.model;
+
+        if (nextProto !== profile.apiType || nextModel !== profile.model) {
+          updateProfile(profile.id, { apiType: nextProto, model: nextModel });
+        }
+        const protoName = protocolLabel(nextProto);
+        setDetectStatus((prev) => ({
+          ...prev,
+          [profile.id]: {
+            ok: true,
+            msg:
+              models.length > 0
+                ? t('detectedSummary', { proto: protoName, n: models.length })
+                : t('detectedHeuristic', { proto: protoName }),
+          },
+        }));
+      } else {
+        setDetectStatus((prev) => ({
+          ...prev,
+          [profile.id]: { ok: false, msg: res?.error || 'Detection failed' },
+        }));
+      }
+    } catch (err) {
+      setDetectStatus((prev) => ({
+        ...prev,
+        [profile.id]: { ok: false, msg: String((err as Error)?.message || err) },
+      }));
+    } finally {
+      setDetectingId('');
+    }
+  }
+
+  // Silent auto-detect when user finishes entering Base URL + API Key on an already-permitted host
+  useEffect(() => {
+    if (!editingProfile) return;
+    const base = editingProfile.base.trim();
+    const key = editingProfile.apiKey.trim();
+    if (!base) return;
+    if (!key && !isLocalEndpoint(base)) return;
+    if (key.length > 0 && key.length < 8 && !isLocalEndpoint(base)) return;
+
+    const sig = `${editingProfile.id}|${base}|${key}`;
+    if (autoDetectSigRef.current[editingProfile.id] === sig) return;
+
+    const timer = window.setTimeout(async () => {
+      let permitted = isBuiltinHost(base);
+      if (!permitted) {
+        try {
+          const origin = new URL(base).origin + '/*';
+          permitted = await chrome.permissions.contains({ origins: [origin] });
+        } catch {}
+      }
+      if (!permitted) return;
+      autoDetectSigRef.current[editingProfile.id] = sig;
+      void runDiscover(editingProfile, { requestPerm: false });
+    }, 650);
+
+    return () => clearTimeout(timer);
+  }, [editingProfile?.id, editingProfile?.base, editingProfile?.apiKey]);
+
+  if (!settings) {
+    return <div class="p-8 text-sm text-slate-500">Loading…</div>;
+  }
+
+  const resolvedUi = resolveUiLang(settings.uiLang);
+  const mac = isMacOS();
+  const composeKeyLabel = formatShortcut(settings.shortcuts.openCompose, mac) || (mac ? '⌥E' : 'Alt+E');
 
   function addProfile(provider: ProviderId = 'openai') {
     if (!settings) return;
@@ -307,27 +421,17 @@ export function OptionsApp() {
                     {/* Profile editor */}
                     {editingProfile && (
                       <div class="col-span-8 rounded-xl border border-slate-200 p-4 space-y-3 bg-slate-50/40">
-                        <div class="grid grid-cols-2 gap-3">
-                          <label class="block space-y-1">
-                            <span class="text-xs font-semibold text-slate-700">{t('profileName')}</span>
-                            <input
-                              type="text"
-                              value={localizeProfileLabel(editingProfile, settings.uiLang)}
-                              class="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white"
-                              onInput={(e) =>
-                                updateProfile(editingProfile.id, { label: (e.target as HTMLInputElement).value })
-                              }
-                            />
-                          </label>
-
+                        {/* Step 1: Provider Preset & Profile Name */}
+                        <div class="grid grid-cols-2 gap-3 items-end">
                           <label class="block space-y-1">
                             <span class="text-xs font-semibold text-slate-700">{t('providerPreset')}</span>
                             <select
                               value={editingProfile.provider}
-                              class="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white"
+                              class="w-full h-9 text-xs px-3 rounded-lg border border-slate-200 bg-white"
                               onChange={(e) => {
                                 const provider = (e.target as HTMLSelectElement).value as ProviderId;
                                 const preset = PROVIDERS[provider];
+                                setShowProtoOverride(false);
                                 updateProfile(editingProfile.id, {
                                   provider,
                                   apiType: preset.apiType,
@@ -343,9 +447,96 @@ export function OptionsApp() {
                               ))}
                             </select>
                           </label>
+
+                          <label class="block space-y-1">
+                            <span class="text-xs font-semibold text-slate-700">{t('profileName')}</span>
+                            <input
+                              type="text"
+                              value={localizeProfileLabel(editingProfile, settings.uiLang)}
+                              class="w-full h-9 text-xs px-3 rounded-lg border border-slate-200 bg-white"
+                              onInput={(e) =>
+                                updateProfile(editingProfile.id, { label: (e.target as HTMLInputElement).value })
+                              }
+                            />
+                          </label>
                         </div>
 
-                        <div class="grid grid-cols-3 gap-3">
+                        {/* Step 2: Base URL */}
+                        <label class="block space-y-1">
+                          <span class="text-xs font-semibold text-slate-700">{t('baseUrl')}</span>
+                          <input
+                            type="url"
+                            value={editingProfile.base}
+                            placeholder="https://api.openai.com/v1 or https://generativelanguage.googleapis.com"
+                            class="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-mono"
+                            onInput={(e) => {
+                              const nextBase = (e.target as HTMLInputElement).value;
+                              updateProfile(editingProfile.id, {
+                                base: nextBase,
+                                apiType: inferApiType(nextBase, editingProfile.apiKey),
+                              });
+                            }}
+                          />
+                        </label>
+
+                        {/* Step 3: API Key + Auto Detect & Fetch Models */}
+                        <div class="space-y-1">
+                          <span class="text-xs font-semibold text-slate-700">
+                            {t('apiKeyLabel')}{' '}
+                            <span class="font-normal text-slate-400">{t('apiKeyLocalHint')}</span>
+                          </span>
+                          <div class="flex items-center gap-2">
+                            <input
+                              type="password"
+                              value={editingProfile.apiKey}
+                              placeholder="sk-... / AIza..."
+                              class="flex-1 text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-mono"
+                              onInput={(e) => {
+                                const nextKey = (e.target as HTMLInputElement).value;
+                                updateProfile(editingProfile.id, {
+                                  apiKey: nextKey,
+                                  apiType: inferApiType(editingProfile.base, nextKey),
+                                });
+                              }}
+                            />
+                            <button
+                              type="button"
+                              disabled={detectingId === editingProfile.id || !editingProfile.base.trim()}
+                              onClick={() => void runDiscover(editingProfile, { requestPerm: true })}
+                              class="px-3 py-2 rounded-lg bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 disabled:opacity-45 cursor-pointer shrink-0"
+                            >
+                              {detectingId === editingProfile.id ? t('detectingModels') : `✦ ${t('detectModelsBtn')}`}
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Auto-Detected Protocol Strip (collapsible manual override) */}
+                        <div class="flex items-center justify-between gap-2 text-[11px] px-2.5 py-1.5 rounded-lg bg-white border border-slate-200/80">
+                          <div class="flex items-center gap-2 min-w-0">
+                            <span class="font-semibold text-indigo-700 shrink-0">
+                              {t('protocolBadge', { proto: protocolLabel(editingProfile.apiType) })}
+                            </span>
+                            {detectStatus[editingProfile.id] && (
+                              <span
+                                class={`truncate ${
+                                  detectStatus[editingProfile.id].ok ? 'text-emerald-600' : 'text-red-600'
+                                }`}
+                                title={detectStatus[editingProfile.id].msg}
+                              >
+                                · {detectStatus[editingProfile.id].msg}
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            class="text-slate-500 hover:text-indigo-600 underline shrink-0 cursor-pointer"
+                            onClick={() => setShowProtoOverride((v) => !v)}
+                          >
+                            {showProtoOverride ? t('hideProtocol') : t('changeProtocol')}
+                          </button>
+                        </div>
+
+                        {showProtoOverride && (
                           <label class="block space-y-1">
                             <span class="text-xs font-semibold text-slate-700">{t('protocolFormat')}</span>
                             <select
@@ -357,53 +548,27 @@ export function OptionsApp() {
                                 })
                               }
                             >
-                              <option value="openai">{t('protocolOpenAI')}</option>
+                              <option value="gemini">{t('protocolGemini')}</option>
                               <option value="anthropic">{t('protocolAnthropic')}</option>
+                              <option value="openai">{t('protocolOpenAI')}</option>
                             </select>
                           </label>
+                        )}
 
-                          <label class="col-span-2 block space-y-1">
-                            <span class="text-xs font-semibold text-slate-700">{t('modelId')}</span>
-                            <input
-                              type="text"
-                              value={editingProfile.model}
-                              placeholder="gemini-2.5-flash / claude-sonnet-4-6"
-                              class="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-mono"
-                              onInput={(e) =>
-                                updateProfile(editingProfile.id, { model: (e.target as HTMLInputElement).value })
-                              }
-                            />
-                          </label>
+                        {/* Step 4: Model ID Combobox (Dropdown + Search + Free-Text Manual Input) */}
+                        <div class="space-y-1">
+                          <span class="text-xs font-semibold text-slate-700">{t('modelId')}</span>
+                          <ModelCombobox
+                            value={editingProfile.model}
+                            detectedModels={detectedModels[editingProfile.id] || []}
+                            recommendedModels={PROVIDERS[editingProfile.provider]?.recommendedModels || []}
+                            placeholder={t('modelSearchPlaceholder')}
+                            detectedGroupLabel={(n) => t('modelGroupDetected', { n })}
+                            recommendedGroupLabel={t('modelGroupRecommended')}
+                            useCustomLabel={(id) => t('modelUseCustom', { id })}
+                            onChange={(model) => updateProfile(editingProfile.id, { model })}
+                          />
                         </div>
-
-                        <label class="block space-y-1">
-                          <span class="text-xs font-semibold text-slate-700">{t('baseUrl')}</span>
-                          <input
-                            type="url"
-                            value={editingProfile.base}
-                            placeholder="https://api.openai.com/v1 or http://localhost:11434/v1"
-                            class="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-mono"
-                            onInput={(e) =>
-                              updateProfile(editingProfile.id, { base: (e.target as HTMLInputElement).value })
-                            }
-                          />
-                        </label>
-
-                        <label class="block space-y-1">
-                          <span class="text-xs font-semibold text-slate-700">
-                            {t('apiKeyLabel')}{' '}
-                            <span class="font-normal text-slate-400">{t('apiKeyLocalHint')}</span>
-                          </span>
-                          <input
-                            type="password"
-                            value={editingProfile.apiKey}
-                            placeholder="sk-..."
-                            class="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-mono"
-                            onInput={(e) =>
-                              updateProfile(editingProfile.id, { apiKey: (e.target as HTMLInputElement).value })
-                            }
-                          />
-                        </label>
 
                         <div class="flex items-center justify-between pt-2">
                           <div class="flex items-center gap-2">

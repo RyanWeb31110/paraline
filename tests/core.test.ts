@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { COMPOSE_PRESETS, detectPresetForHost } from '@/core/compose-presets';
 import { createTranslator, localizeDirectionName, localizeProfileLabel, localizeProviderName } from '@/core/i18n';
 import { SUPPORTED_LANGS } from '@/core/languages';
-import { streamBatchTranslate, streamComposeVariants } from '@/core/llm';
+import { discoverEndpoint, streamBatchTranslate, streamComposeVariants } from '@/core/llm';
 import {
   isLikelyTargetLang,
   makeBatchParser,
@@ -12,7 +12,14 @@ import {
   xCharCount,
 } from '@/core/parsers';
 import { buildComposeSystem } from '@/core/prompts';
-import { normalizeAnthropicUrl, normalizeOpenAIUrl, resolveProfile } from '@/core/providers';
+import {
+  filterChatModels,
+  inferApiType,
+  normalizeAnthropicUrl,
+  normalizeGeminiGenerateUrl,
+  normalizeOpenAIUrl,
+  resolveProfile,
+} from '@/core/providers';
 import { DEFAULT_SHORTCUTS, formatShortcut, matchesShortcut } from '@/core/shortcuts';
 import type { ModelProfile } from '@/core/types';
 
@@ -252,6 +259,110 @@ describe('Paraline streaming LLM calls', () => {
       );
       expect(got.size).toBe(5);
       expect(got.get(3)).toBe('Four');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('streams native Gemini REST SSE and ignores thought parts', async () => {
+    expect(normalizeGeminiGenerateUrl('https://generativelanguage.googleapis.com/v1beta/openai', 'gemini-2.5-flash', true)).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:streamGenerateContent?alt=sse',
+    );
+    const origFetch = globalThis.fetch;
+    let seenHeaders: Record<string, string> = {};
+    globalThis.fetch = (async (_url, init) => {
+      seenHeaders = (init?.headers || {}) as Record<string, string>;
+      return sseResponse([
+        `data: ${JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [
+                  { text: 'internal reasoning...', thought: true },
+                  { text: '@@1\n原生 Gemini 译文' },
+                ],
+              },
+            },
+          ],
+        })}\n\n`,
+      ]);
+    }) as typeof fetch;
+    try {
+      const got = new Map<number, string>();
+      await streamBatchTranslate(
+        {
+          id: 'g1',
+          label: 'Gemini',
+          provider: 'gemini',
+          apiType: 'gemini',
+          base: 'https://generativelanguage.googleapis.com',
+          model: 'gemini-2.5-flash',
+          apiKey: 'AIza-test-key',
+        },
+        [{ id: 1, text: 'Native Gemini translation' }],
+        { targetLang: 'zh-CN', domain: 'web', onItem: (id, text) => got.set(id, text) },
+      );
+      expect(seenHeaders['x-goog-api-key']).toBe('AIza-test-key');
+      expect(got.get(1)).toBe('原生 Gemini 译文');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('auto-detects native protocols (Gemini / Anthropic / OpenAI / Ollama) and filters chat models', async () => {
+    expect(inferApiType('https://generativelanguage.googleapis.com', 'AIza123')).toBe('gemini');
+    expect(inferApiType('https://api.anthropic.com', 'sk-ant-123')).toBe('anthropic');
+    expect(inferApiType('https://api.openai.com/v1', 'sk-123')).toBe('openai');
+    expect(filterChatModels(['text-embedding-004', 'gemini-2.5-flash', 'imagen-3', 'gemini-2.5-pro'])).toEqual([
+      'gemini-2.5-flash',
+      'gemini-2.5-pro',
+    ]);
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (url) => {
+      const u = String(url);
+      if (u.includes('googleapis.com/v1beta/models')) {
+        return new Response(
+          JSON.stringify({
+            models: [
+              { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+              { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (u.includes('/v1/models') && u.includes('anthropic')) {
+        return new Response(JSON.stringify({ data: [{ id: 'claude-sonnet-4-6' }, { id: 'claude-haiku-4-5' }] }), {
+          status: 200,
+        });
+      }
+      if (u.includes('11434/api/tags')) {
+        return new Response(JSON.stringify({ models: [{ name: 'qwen2.5:14b' }] }), { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    }) as typeof fetch;
+
+    try {
+      const gem = await discoverEndpoint('https://generativelanguage.googleapis.com', 'AIza-demo');
+      expect(gem.ok).toBe(true);
+      expect(gem.apiType).toBe('gemini');
+      expect(gem.models).toEqual(['gemini-2.5-flash']);
+
+      const ant = await discoverEndpoint('https://api.anthropic.com', 'sk-ant-demo');
+      expect(ant.ok).toBe(true);
+      expect(ant.apiType).toBe('anthropic');
+      expect(ant.models).toContain('claude-sonnet-4-6');
+
+      const ollama = await discoverEndpoint('http://localhost:11434/v1', '');
+      expect(ollama.ok).toBe(true);
+      expect(ollama.apiType).toBe('openai');
+      expect(ollama.models).toEqual(['qwen2.5:14b']);
+
+      const noList = await discoverEndpoint('https://custom-relay.example.com/v1', 'sk-demo');
+      expect(noList.ok).toBe(true);
+      expect(noList.detectedBy).toBe('heuristic');
+      expect(noList.apiType).toBe('openai');
     } finally {
       globalThis.fetch = origFetch;
     }

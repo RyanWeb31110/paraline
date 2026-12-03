@@ -5,7 +5,7 @@ import type { ShortcutBinding, ShortcutsConfig } from './shortcuts';
 export type { ShortcutBinding, ShortcutsConfig, TargetLang, UiLang };
 
 export type ProviderId = 'claude' | 'openai' | 'gemini' | 'deepseek' | 'openrouter' | 'custom';
-export type ApiType = 'anthropic' | 'openai';
+export type ApiType = 'anthropic' | 'openai' | 'gemini';
 export type TranslationDomain = 'web' | 'subtitle' | 'pdf';
 export type SceneKey = 'web' | 'video' | 'pdf' | 'xCompose';
 export type DisplayMode = 'bilingual' | 'replace';

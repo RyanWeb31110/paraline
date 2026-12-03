@@ -1,7 +1,7 @@
 import { clearCache, countCacheEntries, getCached, makeCacheKey, setCached } from '@/core/cache';
 import { COMPOSE_PRESETS } from '@/core/compose-presets';
 import { isSupportedLang } from '@/core/languages';
-import { googleTranslate, pingProfile, streamBatchTranslate, streamComposeVariants } from '@/core/llm';
+import { discoverEndpoint, googleTranslate, pingProfile, streamBatchTranslate, streamComposeVariants } from '@/core/llm';
 import { isProfileReady, normalizeProfile } from '@/core/providers';
 import { loadSettings, patchSettings, resolveSceneProfile } from '@/core/storage';
 import type { BatchTranslateItem, ComposePresetId, ModelProfile, SceneKey, TargetLang, TranslationDomain } from '@/core/types';
@@ -96,6 +96,20 @@ async function handleMessage(msg: Record<string, unknown>) {
       routing: scene ? { ...prev.routing, [scene]: profileId } : prev.routing,
     }));
     return { ok: true };
+  }
+
+  if (msg.type === 'discoverModels') {
+    const base = String(msg.base || '').trim();
+    const apiKey = String(msg.apiKey || '').trim();
+    try {
+      const res = await discoverEndpoint(base, apiKey);
+      if (!res.ok && res.error) {
+        return { ...res, error: formatErr(new Error(res.error)) };
+      }
+      return res;
+    } catch (err) {
+      return { ok: false, apiType: 'openai', models: [], detectedBy: 'heuristic', error: formatErr(err) };
+    }
   }
 
   if (msg.type === 'pingProfile') {
