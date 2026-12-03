@@ -149,7 +149,7 @@ async function handleMessage(msg: Record<string, unknown>) {
         return { ok: false, error: formatErr(err) };
       }
     }
-    return { ok: false, error: '尚未配置 BYOK 模型，请在 Paraline 设置页添加 API Key' };
+    return { ok: false, error: '尚未配置 AI 模型，请在 Paraline 设置页添加 API Key' };
   }
 
   if (msg.type === 'cacheStats') {
@@ -275,7 +275,7 @@ chrome.runtime.onConnect.addListener((port) => {
           streamError = `${profile.label}: ${formatErr(err)}`;
         }
       } else {
-        streamError = '未配置 BYOK 模型';
+        streamError = '未配置 AI 模型';
       }
 
       // Fallback to Google Translate for any remaining untranslated items if enabled
@@ -339,7 +339,7 @@ chrome.runtime.onConnect.addListener((port) => {
         post({
           type: 'error',
           code: 'NO_CONFIG',
-          error: '还没有可用的 BYOK 模型配置，请点击插件图标 → 设置页填写 API Key。',
+          error: '还没有可用的 AI 模型配置，请点击插件图标 → 设置页填写 API Key。',
         });
         return;
       }

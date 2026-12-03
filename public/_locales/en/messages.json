@@ -1,11 +1,11 @@
 {
   "extName": {
-    "message": "Paraline — BYOK Multilingual 5-Style Writer & Translator"
+    "message": "Paraline — AI Multilingual 5-Style Writer & Translator"
   },
   "extShortName": {
     "message": "Paraline"
   },
   "extDesc": {
-    "message": "Read & Write in 20+ languages with your own API keys: 5-style native composer on X, GitHub, Reddit & Gmail + Web, Video & PDF."
+    "message": "Use your own API key (no subscription) to read & write in 20+ languages: 5-style native composer on X, GitHub, Reddit & Gmail + Web, Video & PDF."
   }
 }
