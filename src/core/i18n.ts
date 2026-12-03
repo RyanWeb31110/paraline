@@ -132,7 +132,8 @@ const zhCN = {
 
   composeHeading: '全语种 5 选写作 · 场景自适应多语言输出',
   composeSub: '支持 20 种全球主流语言互写：任意语言输入草稿，在 X、GitHub、Reddit、HN、Gmail 或任意网页按 {key} 生成 5 种母语表达',
-  resetXDirs: '恢复 X 默认 5 方向',
+  resetXDirs: '恢复默认 5 方向',
+  editingPresetTitle: '正在自定义「{scene}」的 5 个方向（点击上方场景卡片切换）',
   defaultComposeLang: '默认写作输出语种',
   noteLangLabel: '语气说明（NOTE）语言',
   enableUniversalCompose: '启用全网任意输入框「5 选写作」（GitHub / Reddit / HN / Gmail / LinkedIn）',
@@ -319,7 +320,8 @@ const zhTW: Dict = {
 
   composeHeading: '全語種 5 選寫作 · 場景自適應多語言輸出',
   composeSub: '支援 20 種全球主流語言互寫：任意語言輸入草稿，在 X、GitHub、Reddit、HN、Gmail 或任意網頁按 {key} 生成 5 種母語表達',
-  resetXDirs: '恢復 X 預設 5 方向',
+  resetXDirs: '恢復預設 5 方向',
+  editingPresetTitle: '正在自訂「{scene}」的 5 個方向（點擊上方場景卡片切換）',
   defaultComposeLang: '預設寫作輸出語種',
   noteLangLabel: '語氣說明（NOTE）語言',
   enableUniversalCompose: '啟用全網任意輸入框「5 選寫作」（GitHub / Reddit / HN / Gmail / LinkedIn）',
@@ -503,7 +505,8 @@ const en: Dict = {
 
   composeHeading: '5-Style Multilingual Writer · Site-Aware Presets',
   composeSub: 'Draft in any language and press {key} on X, GitHub, Reddit, HN, Gmail, or any site to stream 5 native styles in 20 languages.',
-  resetXDirs: 'Reset X 5 Directions',
+  resetXDirs: 'Reset 5 Directions',
+  editingPresetTitle: 'Customizing 5 directions for "{scene}" (click a preset card above to switch)',
   defaultComposeLang: 'Default Writing Output Language',
   noteLangLabel: 'Tone Note (NOTE) Language',
   enableUniversalCompose: 'Enable 5-Style Writer on all websites (GitHub / Reddit / HN / Gmail / LinkedIn)',
@@ -687,7 +690,8 @@ const ja: Dict = {
 
   composeHeading: '多言語 5 スタイル執筆 · サイト自動適応プリセット',
   composeSub: '任意の言語で下書きし、X・GitHub・Reddit・HN・Gmail などで {key} を押すと 20 言語の自然な 5 スタイルを生成します。',
-  resetXDirs: 'X の 5 方向をリセット',
+  resetXDirs: 'デフォルトに戻す',
+  editingPresetTitle: '「{scene}」の 5 スタイルを編集中（上のカードでシーン切替）',
   defaultComposeLang: 'デフォルト出力言語',
   noteLangLabel: 'ニュアンス説明（NOTE）の言語',
   enableUniversalCompose: '全サイトの入力欄で「5 スタイル執筆」を有効化（GitHub / Reddit / HN / Gmail / LinkedIn）',
@@ -871,7 +875,8 @@ const ko: Dict = {
 
   composeHeading: '다국어 5스타일 글쓰기 · 사이트 자동 맞춤 프리셋',
   composeSub: '어떤 언어로 초안을 써도 X, GitHub, Reddit, HN, Gmail 등 모든 웹사이트에서 {key}를 눌러 20개 언어의 원어민 5스타일을 생성합니다.',
-  resetXDirs: 'X 기본 5방향 초기화',
+  resetXDirs: '기본 5방향 초기화',
+  editingPresetTitle: '「{scene}」의 5가지 스타일 편집 중 (위 카드를 눌러 장면 전환)',
   defaultComposeLang: '기본 글쓰기 출력 언어',
   noteLangLabel: '어조 설명(NOTE) 언어',
   enableUniversalCompose: '모든 웹사이트 입력창에서 「5스타일 글쓰기」 사용 (GitHub / Reddit / HN / Gmail / LinkedIn)',

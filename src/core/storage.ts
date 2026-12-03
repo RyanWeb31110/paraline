@@ -1,9 +1,10 @@
+import { COMPOSE_PRESETS } from './compose-presets';
 import type { UiLang } from './i18n';
 import { isSupportedLang } from './languages';
 import { DEFAULT_DIRECTIONS, normalizeDirections } from './prompts';
 import { createDefaultProfiles, normalizeProfile, resolveProfile } from './providers';
 import { DEFAULT_SHORTCUTS, normalizeShortcutBinding } from './shortcuts';
-import type { AppSettings, ModelProfile, SceneKey } from './types';
+import type { AppSettings, ComposeDirection, ComposePresetId, ModelProfile, SceneKey } from './types';
 
 const STORAGE_KEY = 'paraline_settings_v1';
 const VALID_UI_LANGS = new Set<UiLang>(['auto', 'zh-CN', 'zh-TW', 'en', 'ja', 'ko']);
@@ -75,6 +76,23 @@ export function normalizeSettings(raw?: Partial<AppSettings> | null): AppSetting
   const uiLang: UiLang =
     typeof raw.uiLang === 'string' && VALID_UI_LANGS.has(raw.uiLang as UiLang) ? (raw.uiLang as UiLang) : def.uiLang;
 
+  const rawPresetDirs = raw.xComposer?.presetDirections || {};
+  const presetDirections: Partial<Record<ComposePresetId, ComposeDirection[]>> = {};
+  for (const pid of Object.keys(COMPOSE_PRESETS) as ComposePresetId[]) {
+    const custom = rawPresetDirs[pid];
+    if (Array.isArray(custom) && custom.length === 5) {
+      const defaults = COMPOSE_PRESETS[pid].directions;
+      presetDirections[pid] = defaults.map((def, i) => ({
+        id: custom[i]?.id || def.id,
+        name: String(custom[i]?.name || def.name).trim() || def.name,
+        enName: String(custom[i]?.enName || def.enName).trim() || def.enName,
+        desc: String(custom[i]?.desc || def.desc).trim() || def.desc,
+        prompt: String(custom[i]?.prompt || def.prompt).trim() || def.prompt,
+      }));
+    }
+  }
+  const xDirs = presetDirections.x || normalizeDirections(raw.xComposer?.directions);
+
   return {
     uiLang,
     targetLang: isSupportedLang(raw.targetLang) ? raw.targetLang : def.targetLang,
@@ -110,7 +128,8 @@ export function normalizeSettings(raw?: Partial<AppSettings> | null): AppSetting
         ? raw.xComposer!.composeTargetLang
         : def.xComposer.composeTargetLang,
       noteLang: isSupportedLang(raw.xComposer?.noteLang) ? raw.xComposer!.noteLang : def.xComposer.noteLang,
-      directions: normalizeDirections(raw.xComposer?.directions),
+      directions: xDirs,
+      presetDirections,
     },
   };
 }

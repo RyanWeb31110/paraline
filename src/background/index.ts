@@ -350,7 +350,9 @@ chrome.runtime.onConnect.addListener((port) => {
         ? msg.targetLang
         : settings.xComposer.composeTargetLang;
       const noteLang: TargetLang = isSupportedLang(msg.noteLang) ? msg.noteLang : settings.xComposer.noteLang;
-      const directions = presetId === 'x' ? settings.xComposer.directions : COMPOSE_PRESETS[presetId].directions;
+      const directions =
+        settings.xComposer.presetDirections?.[presetId] ||
+        (presetId === 'x' ? settings.xComposer.directions : COMPOSE_PRESETS[presetId].directions);
 
       const ac = new AbortController();
       controllers.set(req, ac);

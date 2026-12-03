@@ -64,6 +64,7 @@ export interface XComposerSettings {
   composeTargetLang: TargetLang;
   noteLang: TargetLang;
   directions: ComposeDirection[];
+  presetDirections?: Partial<Record<ComposePresetId, ComposeDirection[]>>;
 }
 
 export interface AppSettings {

@@ -40,6 +40,7 @@ export function OptionsApp() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [tab, setTab] = useState<TabKey>('models');
   const [editingId, setEditingId] = useState<string>('');
+  const [editingPreset, setEditingPreset] = useState<ComposePresetId>('x');
   const [recordingSlot, setRecordingSlot] = useState<ShortcutSlot | null>(null);
   const [pingResult, setPingResult] = useState<Record<string, { ok: boolean; msg: string }>>({});
   const [pingingId, setPingingId] = useState('');
@@ -793,26 +794,9 @@ export function OptionsApp() {
 
             {tab === 'x' && (
               <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-5">
-                <div class="flex items-center justify-between">
-                  <div>
-                    <h2 class="text-base font-bold text-slate-900">{t('composeHeading')}</h2>
-                    <p class="text-xs text-slate-500">{t('composeSub', { key: composeKeyLabel })}</p>
-                  </div>
-                  <button
-                    type="button"
-                    class="text-xs text-indigo-600 hover:underline cursor-pointer shrink-0"
-                    onClick={() =>
-                      void commit({
-                        ...settings,
-                        xComposer: {
-                          ...settings.xComposer,
-                          directions: DEFAULT_DIRECTIONS.map((d) => ({ ...d })),
-                        },
-                      })
-                    }
-                  >
-                    {t('resetXDirs')}
-                  </button>
+                <div>
+                  <h2 class="text-base font-bold text-slate-900">{t('composeHeading')}</h2>
+                  <p class="text-xs text-slate-500 mt-0.5">{t('composeSub', { key: composeKeyLabel })}</p>
                 </div>
 
                 {/* Writing Output Language + Tone Note Language */}
@@ -864,19 +848,32 @@ export function OptionsApp() {
                   </label>
                 </div>
 
-                {/* Built-in 5 Site Presets Overview */}
+                {/* Interactive 5 Site Preset Cards (click any card to customize its 5 directions below) */}
                 <div class="grid grid-cols-5 gap-2">
                   {(Object.keys(COMPOSE_PRESETS) as ComposePresetId[]).map((pid) => {
                     const p = COMPOSE_PRESETS[pid];
+                    const active = editingPreset === pid;
+                    const dirsForCard =
+                      settings.xComposer.presetDirections?.[pid] ||
+                      (pid === 'x' ? settings.xComposer.directions : p.directions);
                     return (
-                      <div key={pid} class="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
-                        <div class="text-xs font-bold text-slate-800">
+                      <button
+                        key={pid}
+                        type="button"
+                        onClick={() => setEditingPreset(pid)}
+                        class={`text-left rounded-xl border p-2.5 transition cursor-pointer ${
+                          active
+                            ? 'border-indigo-500 bg-indigo-50/70 ring-1 ring-indigo-500'
+                            : 'border-slate-200 bg-slate-50/70 hover:border-indigo-300'
+                        }`}
+                      >
+                        <div class={`text-xs font-bold ${active ? 'text-indigo-800' : 'text-slate-800'}`}>
                           {localizePresetLabel(pid, p.enLabel, settings.uiLang)}
                         </div>
                         <div class="text-[11px] text-slate-500 mt-1 leading-snug">
-                          {p.directions.map((d) => localizeDirectionName(d, settings.uiLang)).join(' · ')}
+                          {dirsForCard.map((d) => localizeDirectionName(d, settings.uiLang)).join(' · ')}
                         </div>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -978,56 +975,89 @@ export function OptionsApp() {
                   </div>
                 </div>
 
-                {/* X 5 Directions Customizer */}
-                <div class="space-y-3">
-                  {settings.xComposer.directions.map((dir, idx) => (
-                    <div key={`${dir.id}_${resolvedUi}`} class="rounded-xl border border-slate-200 p-3.5 bg-slate-50/60 space-y-2">
-                      <div class="grid grid-cols-2 gap-2.5">
-                        <label class="block space-y-1">
-                          <span class="text-[11px] text-slate-400">{t('dirNameLabel')}</span>
-                          <input
-                            type="text"
-                            value={localizeDirectionName(dir, settings.uiLang)}
-                            class="w-full text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
-                            onBlur={(e) => {
-                              const nextName = (e.target as HTMLInputElement).value.trim();
-                              if (!nextName || nextName === localizeDirectionName(dir, settings.uiLang)) return;
-                              const dirs = settings.xComposer.directions.map((d, i) =>
-                                i === idx ? { ...d, name: nextName } : d,
-                              );
-                              void commit({ ...settings, xComposer: { ...settings.xComposer, directions: dirs } });
-                            }}
-                          />
-                        </label>
-                        <label class="block space-y-1">
-                          <span class="text-[11px] text-slate-400">{t('dirTagLabel')}</span>
-                          <input
-                            type="text"
-                            value={dir.enName}
-                            class="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600"
-                            onBlur={(e) => {
-                              const dirs = settings.xComposer.directions.map((d, i) =>
-                                i === idx ? { ...d, enName: (e.target as HTMLInputElement).value } : d,
-                              );
-                              void commit({ ...settings, xComposer: { ...settings.xComposer, directions: dirs } });
-                            }}
-                          />
-                        </label>
+                {/* Selected Preset 5 Directions Customizer */}
+                {(() => {
+                  const presetObj = COMPOSE_PRESETS[editingPreset];
+                  const activeDirs =
+                    settings.xComposer.presetDirections?.[editingPreset] ||
+                    (editingPreset === 'x' ? settings.xComposer.directions : presetObj.directions);
+                  const savePresetDirs = (nextDirs: typeof activeDirs) => {
+                    const nextPresetMap = {
+                      ...(settings.xComposer.presetDirections || {}),
+                      [editingPreset]: nextDirs,
+                    };
+                    void commit({
+                      ...settings,
+                      xComposer: {
+                        ...settings.xComposer,
+                        directions: editingPreset === 'x' ? nextDirs : settings.xComposer.directions,
+                        presetDirections: nextPresetMap,
+                      },
+                    });
+                  };
+                  return (
+                    <div class="space-y-3">
+                      <div class="flex items-center justify-between gap-2">
+                        <div class="text-xs font-semibold text-slate-700">
+                          {t('editingPresetTitle', {
+                            scene: localizePresetLabel(editingPreset, presetObj.enLabel, settings.uiLang),
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          class="text-xs text-indigo-600 hover:underline cursor-pointer shrink-0"
+                          onClick={() => savePresetDirs(presetObj.directions.map((d) => ({ ...d })))}
+                        >
+                          {t('resetXDirs')}
+                        </button>
                       </div>
-                      <textarea
-                        rows={2}
-                        value={dir.prompt}
-                        class="w-full text-xs font-mono px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700"
-                        onBlur={(e) => {
-                          const dirs = settings.xComposer.directions.map((d, i) =>
-                            i === idx ? { ...d, prompt: (e.target as HTMLTextAreaElement).value } : d,
-                          );
-                          void commit({ ...settings, xComposer: { ...settings.xComposer, directions: dirs } });
-                        }}
-                      />
+
+                      {activeDirs.map((dir, idx) => (
+                        <div
+                          key={`${editingPreset}_${dir.id}_${resolvedUi}`}
+                          class="rounded-xl border border-slate-200 p-3.5 bg-slate-50/60 space-y-2"
+                        >
+                          <div class="grid grid-cols-2 gap-2.5">
+                            <label class="block space-y-1">
+                              <span class="text-[11px] text-slate-400">{t('dirNameLabel')}</span>
+                              <input
+                                type="text"
+                                value={localizeDirectionName(dir, settings.uiLang)}
+                                class="w-full text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
+                                onBlur={(e) => {
+                                  const nextName = (e.target as HTMLInputElement).value.trim();
+                                  if (!nextName || nextName === localizeDirectionName(dir, settings.uiLang)) return;
+                                  savePresetDirs(activeDirs.map((d, i) => (i === idx ? { ...d, name: nextName } : d)));
+                                }}
+                              />
+                            </label>
+                            <label class="block space-y-1">
+                              <span class="text-[11px] text-slate-400">{t('dirTagLabel')}</span>
+                              <input
+                                type="text"
+                                value={dir.enName}
+                                class="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600"
+                                onBlur={(e) => {
+                                  const nextEn = (e.target as HTMLInputElement).value;
+                                  savePresetDirs(activeDirs.map((d, i) => (i === idx ? { ...d, enName: nextEn } : d)));
+                                }}
+                              />
+                            </label>
+                          </div>
+                          <textarea
+                            rows={2}
+                            value={dir.prompt}
+                            class="w-full text-xs font-mono px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-700"
+                            onBlur={(e) => {
+                              const nextPrompt = (e.target as HTMLTextAreaElement).value;
+                              savePresetDirs(activeDirs.map((d, i) => (i === idx ? { ...d, prompt: nextPrompt } : d)));
+                            }}
+                          />
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
+                  );
+                })()}
               </section>
             )}
           </main>
