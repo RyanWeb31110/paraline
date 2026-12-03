@@ -90,11 +90,10 @@ function isIgnoredElement(el: HTMLElement, scope: TranslateScope): boolean {
     ) {
       return true;
     }
-    if (cur.getAttribute('translate') === 'no' || cur.classList.contains('notranslate')) return true;
-    if (scope === 'content' && (cur.tagName === 'NAV' || cur.tagName === 'HEADER' || cur.tagName === 'FOOTER' || cur.tagName === 'ASIDE')) {
+    if (scope !== 'full' && (cur.getAttribute('translate') === 'no' || cur.classList.contains('notranslate'))) {
       return true;
     }
-    if (scope === 'smart' && cur.tagName === 'FOOTER') {
+    if (scope === 'content' && (cur.tagName === 'NAV' || cur.tagName === 'HEADER' || cur.tagName === 'FOOTER' || cur.tagName === 'ASIDE')) {
       return true;
     }
     cur = cur.parentElement;
@@ -218,7 +217,7 @@ export function classifyElement(el: HTMLElement, text: string): ElementKind {
     tag === 'TIME' ||
     el.getAttribute('role') === 'button' ||
     el.getAttribute('role') === 'tab' ||
-    el.closest('footer')
+    (el.closest('footer') && tag !== 'P' && text.length <= 48)
   ) {
     return 'compact';
   }
