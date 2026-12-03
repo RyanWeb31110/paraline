@@ -1,4 +1,15 @@
-import { clearCache, countCacheEntries, getCached, makeCacheKey, setCached } from '@/core/cache';
+import {
+  clearCache,
+  exportCacheEntries,
+  getCacheStats,
+  getCached,
+  getCachedBatch,
+  importCacheEntries,
+  makeCacheKey,
+  makeProfileCacheTag,
+  recordCacheHits,
+  setCached,
+} from '@/core/cache';
 import { COMPOSE_PRESETS } from '@/core/compose-presets';
 import { isSupportedLang } from '@/core/languages';
 import { discoverEndpoint, googleTranslate, pingProfile, streamBatchTranslate, streamComposeVariants } from '@/core/llm';
@@ -137,11 +148,15 @@ async function handleMessage(msg: Record<string, unknown>) {
     const targetLang = (msg.targetLang as TargetLang) || settings.targetLang;
     if (!text) return { ok: false, error: '内容为空' };
     const profile = resolveSceneProfile(settings, 'web');
-    const modelTag = profile ? `${profile.provider}:${profile.model}` : 'google';
+    const modelTag = makeProfileCacheTag(profile);
+    const engineName = profile ? profile.label : 'Google Translate';
     const key = makeCacheKey(text, targetLang, 'web', modelTag);
     if (settings.cacheEnabled) {
       const hit = await getCached(key);
-      if (hit) return { ok: true, text: hit, engine: `${modelTag} (cache)` };
+      if (hit) {
+        void recordCacheHits(1, text.length);
+        return { ok: true, text: hit, engine: `${engineName} ⚡`, cached: true };
+      }
     }
     if (profile) {
       try {
@@ -154,7 +169,7 @@ async function handleMessage(msg: Record<string, unknown>) {
           },
         });
         if (out) {
-          if (settings.cacheEnabled) await setCached(key, out);
+          if (settings.cacheEnabled) await setCached(key, out, { engine: engineName, sourceLen: text.length });
           return { ok: true, text: out, engine: profile.label };
         }
       } catch (err) {
@@ -172,8 +187,53 @@ async function handleMessage(msg: Record<string, unknown>) {
     return { ok: false, error: '尚未配置 AI 模型，请在 Paraline 设置页添加 API Key' };
   }
 
+  if (msg.type === 'lookupCache') {
+    if (!settings.cacheEnabled) return { ok: true, engine: '', hits: {} };
+    const domain: TranslationDomain = msg.domain === 'subtitle' || msg.domain === 'pdf' ? msg.domain : 'web';
+    const scene: SceneKey = domain === 'subtitle' ? 'video' : domain === 'pdf' ? 'pdf' : 'web';
+    const targetLang = (msg.targetLang as TargetLang) || settings.targetLang;
+    const items: BatchTranslateItem[] = Array.isArray(msg.items) ? msg.items : [];
+    const profile = resolveSceneProfile(settings, scene, msg.profileId as string | undefined);
+    const modelTag = makeProfileCacheTag(profile);
+    const engineName = profile ? profile.label : 'Google Translate';
+    const recordHits = msg.recordHits !== false;
+
+    const itemKeys = items.map((it) => ({
+      id: it.id,
+      text: it.text,
+      key: makeCacheKey(it.text, targetLang, domain, modelTag),
+    }));
+    const found = await getCachedBatch(itemKeys.map((x) => x.key));
+    const hits: Record<number, string> = {};
+    let hitCount = 0;
+    let savedChars = 0;
+    for (const row of itemKeys) {
+      const val = found.get(row.key);
+      if (val) {
+        hits[row.id] = val;
+        hitCount++;
+        savedChars += row.text.length;
+      }
+    }
+    if (recordHits && hitCount > 0) {
+      void recordCacheHits(hitCount, savedChars);
+    }
+    return { ok: true, engine: engineName, hits };
+  }
+
   if (msg.type === 'cacheStats') {
-    return { count: await countCacheEntries() };
+    return await getCacheStats();
+  }
+
+  if (msg.type === 'exportCache') {
+    const entries = await exportCacheEntries();
+    return { ok: true, entries };
+  }
+
+  if (msg.type === 'importCache') {
+    const imported = await importCacheEntries(msg.entries);
+    const stats = await getCacheStats();
+    return { ok: true, imported, ...stats };
   }
 
   if (msg.type === 'clearCache') {
@@ -241,29 +301,61 @@ chrome.runtime.onConnect.addListener((port) => {
 
       const sent = new Set<number>();
       const skipCache = Boolean(msg.skipCache);
-      const modelTag = profile ? `${profile.provider}:${profile.model}` : 'google';
+      const modelTag = makeProfileCacheTag(profile);
       const engineName = profile ? profile.label : 'Google Translate';
       const keyById = new Map<number, string>();
+      const textById = new Map<number, string>();
 
-      // Cache check first (unless user explicitly requested re-translate via skipCache)
-      const uncached: BatchTranslateItem[] = [];
       for (const it of items) {
-        const key = makeCacheKey(it.text, targetLang, domain, modelTag);
-        keyById.set(it.id, key);
-        if (settings.cacheEnabled && !skipCache) {
-          const cached = await getCached(key);
-          if (cached) {
-            sent.add(it.id);
-            post({ type: 'item', id: it.id, text: cached, cached: true, engine: engineName });
-            continue;
-          }
+        keyById.set(it.id, makeCacheKey(it.text, targetLang, domain, modelTag));
+        textById.set(it.id, it.text);
+      }
+
+      // 1. Single batch IndexedDB lookup first (unless skipCache)
+      const cachedMap =
+        settings.cacheEnabled && !skipCache
+          ? await getCachedBatch([...keyById.values()])
+          : new Map<string, string>();
+
+      const uncached: BatchTranslateItem[] = [];
+      let cacheHitCount = 0;
+      let cacheSavedChars = 0;
+      for (const it of items) {
+        const key = keyById.get(it.id)!;
+        const cached = cachedMap.get(key);
+        if (cached) {
+          sent.add(it.id);
+          cacheHitCount++;
+          cacheSavedChars += it.text.length;
+          post({ type: 'item', id: it.id, text: cached, cached: true, engine: engineName });
+          continue;
         }
         uncached.push(it);
+      }
+
+      if (cacheHitCount > 0) {
+        void recordCacheHits(cacheHitCount, cacheSavedChars);
       }
 
       if (uncached.length === 0) {
         post({ type: 'done', engine: engineName, cached: true });
         return;
+      }
+
+      // 2. Deduplicate identical normalized texts within this batch so we never pay twice for duplicates
+      const repByKey = new Map<string, BatchTranslateItem>();
+      const dupIdsByRep = new Map<number, number[]>();
+      const uniqueUncached: BatchTranslateItem[] = [];
+      for (const it of uncached) {
+        const key = keyById.get(it.id)!;
+        const existingRep = repByKey.get(key);
+        if (existingRep) {
+          dupIdsByRep.get(existingRep.id)!.push(it.id);
+        } else {
+          repByKey.set(key, it);
+          dupIdsByRep.set(it.id, [it.id]);
+          uniqueUncached.push(it);
+        }
       }
 
       const ac = new AbortController();
@@ -272,20 +364,26 @@ chrome.runtime.onConnect.addListener((port) => {
 
       if (profile) {
         try {
-          await streamBatchTranslate(profile, uncached, {
+          await streamBatchTranslate(profile, uniqueUncached, {
             targetLang,
             domain,
             signal: ac.signal,
-            onPartial: (id, text) => {
-              if (!sent.has(id)) post({ type: 'partial', id, text });
+            onPartial: (repId, text) => {
+              for (const id of dupIdsByRep.get(repId) || [repId]) {
+                if (!sent.has(id)) post({ type: 'partial', id, text });
+              }
             },
-            onItem: (id, text) => {
-              if (sent.has(id)) return;
-              sent.add(id);
-              post({ type: 'item', id, text, engine: engineName });
+            onItem: (repId, text) => {
+              const group = dupIdsByRep.get(repId) || [repId];
+              for (const id of group) {
+                if (sent.has(id)) continue;
+                sent.add(id);
+                post({ type: 'item', id, text, engine: engineName });
+              }
               if (settings.cacheEnabled) {
-                const k = keyById.get(id);
-                if (k) void setCached(k, text);
+                const k = keyById.get(repId);
+                const src = textById.get(repId) || '';
+                if (k) void setCached(k, text, { engine: engineName, sourceLen: src.length });
               }
             },
           });
@@ -300,16 +398,20 @@ chrome.runtime.onConnect.addListener((port) => {
         streamError = '未配置 AI 模型';
       }
 
-      // Fallback to Google Translate for any remaining untranslated items if enabled
-      const missing = uncached.filter((it) => !sent.has(it.id));
-      if (missing.length > 0 && settings.fallbackToGoogle && !ac.signal.aborted) {
+      // Fallback to Google Translate for any remaining untranslated items if enabled (deduped by key)
+      const missingUnique = uniqueUncached.filter((rep) => (dupIdsByRep.get(rep.id) || [rep.id]).some((id) => !sent.has(id)));
+      if (missingUnique.length > 0 && settings.fallbackToGoogle && !ac.signal.aborted) {
         await Promise.all(
-          missing.map(async (it) => {
+          missingUnique.map(async (rep) => {
             try {
-              const g = await googleTranslate(it.text, targetLang);
-              if (g && !sent.has(it.id)) {
-                sent.add(it.id);
-                post({ type: 'item', id: it.id, text: g, fallback: true, engine: 'Google Translate' });
+              const g = await googleTranslate(rep.text, targetLang);
+              if (g) {
+                for (const id of dupIdsByRep.get(rep.id) || [rep.id]) {
+                  if (!sent.has(id)) {
+                    sent.add(id);
+                    post({ type: 'item', id, text: g, fallback: true, engine: 'Google Translate' });
+                  }
+                }
               }
             } catch {}
           }),

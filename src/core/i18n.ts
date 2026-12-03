@@ -149,6 +149,11 @@ const zhCN = {
   enableCache: '启用 IndexedDB 本地翻译缓存（滚屏/刷新不重复耗 Token）',
   autoDomainsLabel: '自动翻译域名列表（每行一个域名）',
   cacheCountText: '当前已缓存 {n} 条译文片段',
+  cacheStatsSummary: '已缓存 {count} 条 · 累计命中 {hits} 次（已省约 {chars} 字重复翻译）',
+  exportCacheBtn: '导出备份',
+  importCacheBtn: '导入恢复',
+  cacheImported: '已导入 {n} 条译文缓存',
+  cacheImportFailed: '导入失败：文件格式无效',
   clearCacheBtn: '清空本地缓存',
   cacheCleared: '缓存已清空',
 
@@ -256,6 +261,7 @@ const zhCN = {
   xTweetRetranslate: '重译',
   xTweetCollapse: '收起',
   xTweetCopied: '✓ 已复制',
+  xCachedTag: '⚡ 已缓存',
 };
 
 export type I18nKey = keyof typeof zhCN;
@@ -387,6 +393,11 @@ const zhTW: Dict = {
   enableCache: '啟用 IndexedDB 本機翻譯快取（捲動/重整不重複耗 Token）',
   autoDomainsLabel: '自動翻譯網域列表（每行一個網域）',
   cacheCountText: '目前已快取 {n} 條譯文片段',
+  cacheStatsSummary: '已快取 {count} 條 · 累計命中 {hits} 次（已省約 {chars} 字重複翻譯）',
+  exportCacheBtn: '匯出備份',
+  importCacheBtn: '匯入還原',
+  cacheImported: '已匯入 {n} 條譯文快取',
+  cacheImportFailed: '匯入失敗：檔案格式無效',
   clearCacheBtn: '清空本機快取',
   cacheCleared: '快取已清空',
 
@@ -494,6 +505,7 @@ const zhTW: Dict = {
   xTweetRetranslate: '重譯',
   xTweetCollapse: '收起',
   xTweetCopied: '✓ 已複製',
+  xCachedTag: '⚡ 已快取',
 };
 
 const en: Dict = {
@@ -622,6 +634,11 @@ const en: Dict = {
   enableCache: 'Enable local IndexedDB translation cache (saves tokens on scroll/refresh)',
   autoDomainsLabel: 'Auto-translate domains (one hostname per line)',
   cacheCountText: '{n} translated segments cached locally',
+  cacheStatsSummary: '{count} cached · {hits} cache hits (~{chars} chars saved)',
+  exportCacheBtn: 'Export',
+  importCacheBtn: 'Import',
+  cacheImported: 'Imported {n} cached translations',
+  cacheImportFailed: 'Import failed: invalid JSON file',
   clearCacheBtn: 'Clear Cache',
   cacheCleared: 'Cache cleared',
 
@@ -729,6 +746,7 @@ const en: Dict = {
   xTweetRetranslate: 'Retry',
   xTweetCollapse: 'Hide',
   xTweetCopied: '✓ Copied',
+  xCachedTag: '⚡ Cached',
 };
 
 const ja: Dict = {
@@ -857,6 +875,11 @@ const ja: Dict = {
   enableCache: 'IndexedDB ローカル翻訳キャッシュを有効化（トークン節約）',
   autoDomainsLabel: '自動翻訳ドメイン（1 行に 1 ドメイン）',
   cacheCountText: '現在 {n} 件の訳文をキャッシュ済み',
+  cacheStatsSummary: '{count} 件キャッシュ · 累計 {hits} 回ヒット（約 {chars} 文字の重複翻訳を節約）',
+  exportCacheBtn: '書き出し',
+  importCacheBtn: '読み込み',
+  cacheImported: '{n} 件のキャッシュを読み込みました',
+  cacheImportFailed: '読み込み失敗：JSON 形式が不正です',
   clearCacheBtn: 'キャッシュを消去',
   cacheCleared: 'キャッシュを消去しました',
 
@@ -964,6 +987,7 @@ const ja: Dict = {
   xTweetRetranslate: '再翻訳',
   xTweetCollapse: '閉じる',
   xTweetCopied: '✓ コピー済み',
+  xCachedTag: '⚡ キャッシュ',
 };
 
 const ko: Dict = {
@@ -1092,6 +1116,11 @@ const ko: Dict = {
   enableCache: 'IndexedDB 로컬 번역 캐시 사용 (스크롤/새로고침 시 토큰 절약)',
   autoDomainsLabel: '자동 번역 도메인 목록 (한 줄에 하나씩)',
   cacheCountText: '현재 로컬에 {n}개의 번역 조각이 캐시됨',
+  cacheStatsSummary: '{count}개 캐시 · 누적 {hits}회 적중 (약 {chars}자 중복 번역 절약)',
+  exportCacheBtn: '내보내기',
+  importCacheBtn: '가져오기',
+  cacheImported: '{n}개의 번역 캐시를 가져왔습니다',
+  cacheImportFailed: '가져오기 실패: 잘못된 JSON 파일입니다',
   clearCacheBtn: '로컬 캐시 비우기',
   cacheCleared: '캐시가 비워졌습니다',
 
@@ -1199,6 +1228,7 @@ const ko: Dict = {
   xTweetRetranslate: '다시 번역',
   xTweetCollapse: '접기',
   xTweetCopied: '✓ 복사됨',
+  xCachedTag: '⚡ 캐시됨',
 };
 
 const UI_DICT: Record<ResolvedUiLang, Dict> = {

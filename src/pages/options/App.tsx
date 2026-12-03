@@ -58,7 +58,12 @@ export function OptionsApp() {
   const [detectingId, setDetectingId] = useState('');
   const [showProtoOverride, setShowProtoOverride] = useState(false);
   const autoDetectSigRef = useRef<Record<string, string>>({});
-  const [cacheCount, setCacheCount] = useState<number>(0);
+  const [cacheStats, setCacheStats] = useState<{ count: number; hits: number; savedChars: number }>({
+    count: 0,
+    hits: 0,
+    savedChars: 0,
+  });
+  const importCacheRef = useRef<HTMLInputElement>(null);
   const [savedToast, setSavedToast] = useState('');
 
   useEffect(() => {
@@ -68,7 +73,13 @@ export function OptionsApp() {
     });
     chrome.runtime
       .sendMessage({ type: 'cacheStats' })
-      .then((r) => setCacheCount(r?.count || 0))
+      .then((r) =>
+        setCacheStats({
+          count: Number(r?.count || 0),
+          hits: Number(r?.hits || 0),
+          savedChars: Number(r?.savedChars || 0),
+        }),
+      )
       .catch(() => {});
   }, []);
 
@@ -898,20 +909,79 @@ export function OptionsApp() {
                     />
                   </label>
 
-                  <div class="flex items-center justify-between pt-3 border-t border-slate-100">
-                    <div class="text-xs text-slate-500">{t('cacheCountText', { n: cacheCount })}</div>
-                    <button
-                      type="button"
-                      class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:border-red-300 hover:text-red-600 cursor-pointer"
-                      onClick={async () => {
-                        await chrome.runtime.sendMessage({ type: 'clearCache' });
-                        setCacheCount(0);
-                        setSavedToast(t('cacheCleared'));
-                        window.setTimeout(() => setSavedToast(''), 1800);
-                      }}
-                    >
-                      {t('clearCacheBtn')}
-                    </button>
+                  <div class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-slate-100">
+                    <div class="text-xs text-slate-500">
+                      {t('cacheStatsSummary', {
+                        count: cacheStats.count,
+                        hits: cacheStats.hits,
+                        chars: cacheStats.savedChars.toLocaleString(),
+                      })}
+                    </div>
+                    <div class="flex items-center gap-2">
+                      <input
+                        ref={importCacheRef}
+                        type="file"
+                        accept="application/json,.json"
+                        class="hidden"
+                        onChange={async (e) => {
+                          const file = (e.target as HTMLInputElement).files?.[0];
+                          (e.target as HTMLInputElement).value = '';
+                          if (!file) return;
+                          try {
+                            const raw = JSON.parse(await file.text());
+                            const entries = Array.isArray(raw) ? raw : Array.isArray(raw?.entries) ? raw.entries : null;
+                            if (!entries) throw new Error('Invalid');
+                            const res = await chrome.runtime.sendMessage({ type: 'importCache', entries });
+                            setCacheStats({
+                              count: Number(res?.count || 0),
+                              hits: Number(res?.hits || 0),
+                              savedChars: Number(res?.savedChars || 0),
+                            });
+                            setSavedToast(t('cacheImported', { n: Number(res?.imported || 0) }));
+                            window.setTimeout(() => setSavedToast(''), 2200);
+                          } catch {
+                            setSavedToast(t('cacheImportFailed'));
+                            window.setTimeout(() => setSavedToast(''), 2400);
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-600 cursor-pointer"
+                        onClick={async () => {
+                          const res = await chrome.runtime.sendMessage({ type: 'exportCache' });
+                          const payload = JSON.stringify({ version: 2, exportedAt: Date.now(), entries: res?.entries || [] });
+                          const blob = new Blob([payload], { type: 'application/json' });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = `paraline-cache-${new Date().toISOString().slice(0, 10)}.json`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                        }}
+                      >
+                        {t('exportCacheBtn')}
+                      </button>
+                      <button
+                        type="button"
+                        class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:border-indigo-300 hover:text-indigo-600 cursor-pointer"
+                        onClick={() => importCacheRef.current?.click()}
+                      >
+                        {t('importCacheBtn')}
+                      </button>
+                      <button
+                        type="button"
+                        class="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-slate-700 hover:border-red-300 hover:text-red-600 cursor-pointer"
+                        onClick={async () => {
+                          await chrome.runtime.sendMessage({ type: 'clearCache' });
+                          setCacheStats({ count: 0, hits: 0, savedChars: 0 });
+                          setSavedToast(t('cacheCleared'));
+                          window.setTimeout(() => setSavedToast(''), 1800);
+                        }}
+                      >
+                        {t('clearCacheBtn')}
+                      </button>
+                    </div>
                   </div>
                 </section>
               </>

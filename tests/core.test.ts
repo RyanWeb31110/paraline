@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { makeCacheKey, makeProfileCacheTag } from '@/core/cache';
 import { COMPOSE_PRESETS, detectPresetForHost } from '@/core/compose-presets';
 import { createTranslator, localizeDirectionName, localizeProfileLabel, localizeProviderName } from '@/core/i18n';
 import { SUPPORTED_LANGS } from '@/core/languages';
@@ -375,5 +376,21 @@ describe('Paraline streaming LLM calls', () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it('isolates cache keys per channel and model while normalizing whitespace', () => {
+    const tagA = makeProfileCacheTag({ provider: 'custom', base: 'https://relay-a.example.com/v1/', model: 'deepseek-chat' });
+    const tagB = makeProfileCacheTag({ provider: 'custom', base: 'https://relay-b.example.com/v1', model: 'deepseek-chat' });
+    const tagC = makeProfileCacheTag({ provider: 'custom', base: 'https://relay-a.example.com/v1', model: 'gpt-4o-mini' });
+
+    expect(tagA).not.toBe(tagB); // Different relay channel -> separate cache
+    expect(tagA).not.toBe(tagC); // Different model -> separate cache
+
+    // Whitespace / CRLF normalization produces identical key on same channel & model
+    const k1 = makeCacheKey('Hello   world!\r\nSecond line.  ', 'zh-CN', 'web', tagA);
+    const k2 = makeCacheKey('Hello world!\nSecond line.', 'zh-CN', 'web', tagA);
+    const kDiffChannel = makeCacheKey('Hello world!\nSecond line.', 'zh-CN', 'web', tagB);
+    expect(k1).toBe(k2);
+    expect(k1).not.toBe(kDiffChannel);
   });
 });

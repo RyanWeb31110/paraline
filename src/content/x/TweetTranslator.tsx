@@ -1,6 +1,8 @@
 import { render } from 'preact';
+import { makeProfileCacheTag } from '@/core/cache';
 import { createTranslator } from '@/core/i18n';
 import { isLikelyTargetLang } from '@/core/parsers';
+import { resolveSceneProfile } from '@/core/storage';
 import type { AppSettings, TargetLang, UiLang } from '@/core/types';
 
 export type XTheme = 'light' | 'dim' | 'dark';
@@ -196,10 +198,12 @@ interface TweetWidgetState {
   mount: HTMLElement;
   sourceText: string;
   expanded: boolean;
+  userCollapsed: boolean;
   hideOrig: boolean;
   loading: boolean;
   translated: string;
   engine: string;
+  cached: boolean;
   error: string;
   copied: boolean;
   reqId: number;
@@ -214,6 +218,7 @@ interface TweetCardProps {
   loading: boolean;
   translated: string;
   engine: string;
+  cached: boolean;
   error: string;
   copied: boolean;
   onExpandOrTranslate: () => void;
@@ -232,6 +237,7 @@ function TweetTranslateCard({
   loading,
   translated,
   engine,
+  cached,
   error,
   copied,
   onExpandOrTranslate,
@@ -307,6 +313,7 @@ function TweetTranslateCard({
             <div class="plx-tt-brand">
               <ParalineMiniIcon size={11} />
               <span>Paraline</span>
+              {cached && !loading && <span class="plx-tt-cached">{t('xCachedTag')}</span>}
               {engine && <span class="plx-tt-engine">· {engine}</span>}
             </div>
 
@@ -742,6 +749,15 @@ const TWEET_TRANSLATE_CSS = `
     color: var(--muted);
     min-width: 0;
   }
+  .plx-tt-cached {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: #10b981;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: rgba(16, 185, 129, 0.12);
+    line-height: 1.45;
+  }
   .plx-tt-engine {
     font-weight: 400;
     overflow: hidden;
@@ -867,10 +883,16 @@ export class XTweetTranslator {
   private articleByContainer = new WeakMap<HTMLElement, ArticleState>();
   private articles = new Set<ArticleState>();
   private articleReqMap = new Map<number, ArticleState>();
+  private pendingCacheLookup = new Map<number, TweetWidgetState>();
+  private cacheLookupTimer: number | null = null;
   private scanTimer: number | null = null;
   private pinRaf: number | null = null;
   private mo: MutationObserver | null = null;
   private boundSyncPinned: () => void;
+
+  private activeModelScope(s: AppSettings): string {
+    return `${s.targetLang}|${s.cacheEnabled ? '1' : '0'}|${makeProfileCacheTag(resolveSceneProfile(s, 'web'))}`;
+  }
 
   constructor(settings: AppSettings, getTheme: () => XTheme) {
     this.settings = settings;
@@ -895,7 +917,7 @@ export class XTweetTranslator {
   }
 
   updateSettings(next: AppSettings) {
-    const prevLang = this.settings.targetLang;
+    const prevScope = this.activeModelScope(this.settings);
     const prevEnabled = this.settings.xComposer.tweetTranslateButton;
     const prevUi = this.settings.uiLang;
     this.settings = next;
@@ -905,7 +927,7 @@ export class XTweetTranslator {
       return;
     }
 
-    if (prevLang !== next.targetLang) {
+    if (prevScope !== this.activeModelScope(next)) {
       this.teardownAll();
       this.scan();
       return;
@@ -942,6 +964,11 @@ export class XTweetTranslator {
     }
     this.states.clear();
     this.activeReqs.clear();
+    this.pendingCacheLookup.clear();
+    if (this.cacheLookupTimer) {
+      clearTimeout(this.cacheLookupTimer);
+      this.cacheLookupTimer = null;
+    }
 
     for (const art of this.articles) {
       this.restoreArticle(art);
@@ -978,6 +1005,7 @@ export class XTweetTranslator {
         if (msg.type === 'item') {
           st.translated = String(msg.text || '');
           if (msg.engine) st.engine = String(msg.engine);
+          st.cached = Boolean(msg.cached);
           st.loading = false;
           st.error = '';
           this.renderState(st);
@@ -1096,7 +1124,9 @@ export class XTweetTranslator {
     if (!st.sourceText) return;
 
     st.expanded = true;
+    st.userCollapsed = false;
     st.loading = true;
+    st.cached = false;
     st.error = '';
     if (skipCache) {
       st.translated = '';
@@ -1140,9 +1170,11 @@ export class XTweetTranslator {
         loading={st.loading}
         translated={st.translated}
         engine={st.engine}
+        cached={st.cached}
         error={st.error}
         copied={st.copied}
         onExpandOrTranslate={() => {
+          st.userCollapsed = false;
           if (st.translated.trim()) {
             st.expanded = true;
             this.renderState(st);
@@ -1176,6 +1208,7 @@ export class XTweetTranslator {
           this.cancelStateReq(st);
           st.loading = false;
           st.expanded = false;
+          st.userCollapsed = true;
           if (st.hideOrig) {
             st.hideOrig = false;
             st.el.style.display = '';
@@ -1217,9 +1250,11 @@ export class XTweetTranslator {
         existing.sourceText = text;
         existing.translated = '';
         existing.engine = '';
+        existing.cached = false;
         existing.error = '';
         existing.loading = false;
         existing.expanded = false;
+        existing.userCollapsed = false;
         if (!ok) {
           existing.host.remove();
           this.states.delete(existing);
@@ -1230,6 +1265,7 @@ export class XTweetTranslator {
           el.insertAdjacentElement('afterend', existing.host);
         }
         this.renderState(existing);
+        this.queueCacheAutoExpand(existing);
       }
       return;
     }
@@ -1259,10 +1295,12 @@ export class XTweetTranslator {
       mount,
       sourceText: text,
       expanded: false,
+      userCollapsed: false,
       hideOrig: false,
       loading: false,
       translated: '',
       engine: '',
+      cached: false,
       error: '',
       copied: false,
       reqId: 0,
@@ -1270,6 +1308,76 @@ export class XTweetTranslator {
     this.stateByEl.set(el, st);
     this.states.add(st);
     this.renderState(st);
+    this.queueCacheAutoExpand(st);
+  }
+
+  private queueCacheAutoExpand(st: TweetWidgetState) {
+    if (!this.settings.cacheEnabled || st.userCollapsed || st.expanded) return;
+    this.pendingCacheLookup.set(st.id, st);
+    if (this.cacheLookupTimer) return;
+    this.cacheLookupTimer = window.setTimeout(() => {
+      this.cacheLookupTimer = null;
+      void this.flushCacheAutoExpand();
+    }, 55);
+  }
+
+  private async flushCacheAutoExpand() {
+    if (this.pendingCacheLookup.size === 0 || !this.settings.cacheEnabled) {
+      this.pendingCacheLookup.clear();
+      return;
+    }
+    const batch = [...this.pendingCacheLookup.values()].filter(
+      (st) => st.el.isConnected && st.host.isConnected && !st.expanded && !st.userCollapsed && !st.loading,
+    );
+    this.pendingCacheLookup.clear();
+    if (batch.length === 0) return;
+
+    const expectedScope = this.activeModelScope(this.settings);
+    try {
+      const res = (await chrome.runtime.sendMessage({
+        type: 'lookupCache',
+        domain: 'web',
+        targetLang: this.settings.targetLang,
+        items: batch.map((st) => ({ id: st.id, text: st.sourceText })),
+      })) as { ok?: boolean; engine?: string; hits?: Record<string, string> } | undefined;
+
+      if (!res?.ok || !res.hits || expectedScope !== this.activeModelScope(this.settings)) return;
+      for (const st of batch) {
+        if (!st.el.isConnected || !st.host.isConnected || st.userCollapsed || st.expanded || st.loading) continue;
+        const hit = res.hits[String(st.id)];
+        if (hit) {
+          st.translated = hit;
+          st.engine = res.engine || '';
+          st.cached = true;
+          st.expanded = true;
+          this.renderState(st);
+        }
+      }
+    } catch {}
+  }
+
+  private async probeArticleCacheAutoExpand(
+    art: ArticleState,
+    sampleBlocks: Array<{ el: HTMLElement; text: string; isHeading: boolean }>,
+  ) {
+    if (!this.settings.cacheEnabled || art.active || !art.container.isConnected) return;
+    const probe = sampleBlocks.slice(0, 3);
+    if (probe.length === 0) return;
+    const expectedScope = this.activeModelScope(this.settings);
+    try {
+      const res = (await chrome.runtime.sendMessage({
+        type: 'lookupCache',
+        domain: 'web',
+        targetLang: this.settings.targetLang,
+        recordHits: false,
+        items: probe.map((b, idx) => ({ id: idx + 1, text: b.text })),
+      })) as { ok?: boolean; hits?: Record<string, string> } | undefined;
+
+      if (!res?.ok || !res.hits || expectedScope !== this.activeModelScope(this.settings)) return;
+      if (Object.keys(res.hits).length > 0 && !art.active && art.container.isConnected) {
+        this.startArticleTranslation(art, false);
+      }
+    } catch {}
   }
 
   // ---------------- X Article Progressive Translation ----------------
@@ -1777,6 +1885,7 @@ export class XTweetTranslator {
       this.articleByContainer.set(container, art);
       this.articles.add(art);
       this.renderArticleBar(art);
+      void this.probeArticleCacheAutoExpand(art, sampleBlocks);
     });
   }
 
