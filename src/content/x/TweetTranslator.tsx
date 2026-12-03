@@ -4,8 +4,12 @@ import { isLikelyTargetLang } from '@/core/parsers';
 import type { AppSettings, TargetLang, UiLang } from '@/core/types';
 
 export type XTheme = 'light' | 'dim' | 'dark';
+type InlineKind = 'tweet' | 'bio';
 
 const TWEET_TEXT_SEL = '[data-testid="tweetText"]';
+const USER_DESC_SEL = '[data-testid="UserDescription"]';
+const USER_CELL_SEL = '[data-testid="UserCell"], [data-testid="HoverCard"]';
+const ARTICLE_STYLE_ID = 'paraline-x-article-styles';
 
 export function extractTweetText(el: HTMLElement): string {
   const parts: string[] = [];
@@ -16,7 +20,15 @@ export function extractTweetText(el: HTMLElement): string {
     }
     if (node.nodeType !== Node.ELEMENT_NODE) return;
     const elem = node as HTMLElement;
-    if (elem.hasAttribute('data-paraline-ignore') || elem.classList.contains('paraline-trans')) return;
+    if (
+      elem.hasAttribute('data-paraline-ignore') ||
+      elem.classList.contains('paraline-trans') ||
+      elem.classList.contains('plx-art-trans')
+    ) {
+      return;
+    }
+    if (elem.tagName === 'CODE' && elem.closest('pre')) return;
+    if (elem.tagName === 'PRE' || elem.classList.contains('longform-code-block')) return;
     if (elem.tagName === 'IMG') {
       const alt = elem.getAttribute('alt');
       if (alt) parts.push(alt);
@@ -51,8 +63,134 @@ export function isTranslatableTweet(text: string, targetLang: TargetLang): boole
   return true;
 }
 
+function findBioElements(): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  const seen = new Set<HTMLElement>();
+
+  // 1. User profile page main bio
+  document.querySelectorAll<HTMLElement>(USER_DESC_SEL).forEach((el) => {
+    if (!seen.has(el) && !el.closest('[contenteditable="true"]')) {
+      seen.add(el);
+      out.push(el);
+    }
+  });
+
+  // 2. Sidebar "Relevant people / Who to follow" UserCells & profile HoverCards
+  document.querySelectorAll<HTMLElement>(USER_CELL_SEL).forEach((cell) => {
+    if (cell.querySelector(USER_DESC_SEL)) return;
+    const candidates = cell.querySelectorAll<HTMLElement>('div[dir="auto"]');
+    for (const div of candidates) {
+      if (seen.has(div)) continue;
+      if (div.closest('[contenteditable="true"]')) continue;
+      if (div.closest(TWEET_TEXT_SEL)) continue;
+      if (div.closest('[data-testid="User-Name"]')) continue;
+      if (div.closest('[data-testid="userFollowIndicator"]')) continue;
+      if (div.closest('[data-testid$="-follow"], [data-testid$="-unfollow"]')) continue;
+      if (div.closest('a')) continue;
+      // Avoid outer wrappers that contain the name row or nested dir="auto" blocks
+      if (div.querySelector('[data-testid="User-Name"], button, div[dir="auto"]')) continue;
+      // Avoid button-label spans inside follow/subscribe controls
+      const parentBtn = div.closest('button');
+      if (parentBtn && parentBtn !== cell) continue;
+
+      const txt = extractTweetText(div);
+      if (txt.length < 4) continue;
+      if (/^@[\w.-]+$/.test(txt)) continue;
+      if (/^(Following|Follow|Follows you|Followers|Promoted|Subscribe|Subscribed)$/i.test(txt)) continue;
+
+      seen.add(div);
+      out.push(div);
+    }
+  });
+
+  return out;
+}
+
+function ensureArticlePageStyles() {
+  let style = document.getElementById(ARTICLE_STYLE_ID) as HTMLStyleElement | null;
+  if (!style) {
+    style = document.createElement('style');
+    style.id = ARTICLE_STYLE_ID;
+    document.head.appendChild(style);
+  }
+  style.textContent = `
+    .plx-art-trans {
+      display: block;
+      margin-top: 6px;
+      margin-bottom: 10px;
+      padding: 6px 11px;
+      border-left: 2.5px solid #6366f1;
+      border-radius: 0 8px 8px 0;
+      background: rgba(99, 102, 241, 0.06);
+      font-size: 0.96em;
+      font-weight: 400;
+      font-style: normal;
+      line-height: 1.62;
+      color: inherit;
+      white-space: pre-wrap;
+      word-break: break-word;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+    .plx-art-trans[data-theme="dim"] {
+      background: rgba(129, 140, 248, 0.09);
+      border-left-color: #818cf8;
+    }
+    .plx-art-trans[data-theme="dark"] {
+      background: rgba(129, 140, 248, 0.10);
+      border-left-color: #818cf8;
+    }
+    .plx-art-trans.heading {
+      font-size: 0.68em;
+      font-weight: 600;
+      line-height: 1.4;
+      padding: 5px 10px;
+      margin-top: 6px;
+    }
+    .plx-art-trans.solo {
+      margin-top: 4px;
+      background: transparent;
+      border-left-color: rgba(99, 102, 241, 0.45);
+      padding: 2px 0 2px 10px;
+      font-size: 1em;
+    }
+    .plx-art-trans.heading.solo {
+      font-size: 0.92em;
+      font-weight: 700;
+    }
+    .plx-art-trans.loading::after {
+      content: " ▍";
+      color: #6366f1;
+      opacity: 0.6;
+      animation: plx-art-blink 0.85s infinite;
+    }
+    @keyframes plx-art-blink {
+      0%, 100% { opacity: 0.18; }
+      50% { opacity: 0.82; }
+    }
+  `;
+}
+
+// ---------------- Shared Mini Icon ----------------
+function ParalineMiniIcon({ size = 12 }: { size?: number }) {
+  return (
+    <svg class="plx-tt-ico" viewBox="0 0 24 24" width={size} height={size} fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="plx-tt-grad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#4f46e5" />
+          <stop offset="100%" stop-color="#06b6d4" />
+        </linearGradient>
+      </defs>
+      <rect x="3" y="6" width="14" height="3.6" rx="1.8" fill="url(#plx-tt-grad)" />
+      <rect x="7" y="14.4" width="14" height="3.6" rx="1.8" fill="url(#plx-tt-grad)" opacity="0.78" />
+    </svg>
+  );
+}
+
+// ---------------- 1. Inline Tweet & Bio Card ----------------
 interface TweetWidgetState {
   id: number;
+  kind: InlineKind;
   el: HTMLElement;
   host: HTMLElement;
   mount: HTMLElement;
@@ -69,6 +207,7 @@ interface TweetWidgetState {
 
 interface TweetCardProps {
   uiLang: UiLang;
+  kind: InlineKind;
   theme: XTheme;
   expanded: boolean;
   hideOrig: boolean;
@@ -84,23 +223,9 @@ interface TweetCardProps {
   onCollapse: () => void;
 }
 
-function ParalineMiniIcon({ size = 12 }: { size?: number }) {
-  return (
-    <svg class="plx-tt-ico" viewBox="0 0 24 24" width={size} height={size} fill="none" aria-hidden="true">
-      <defs>
-        <linearGradient id="plx-tt-grad" x1="0" y1="0" x2="24" y2="24" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="#4f46e5" />
-          <stop offset="100%" stop-color="#06b6d4" />
-        </linearGradient>
-      </defs>
-      <rect x="3" y="6" width="14" height="3.6" rx="1.8" fill="url(#plx-tt-grad)" />
-      <rect x="7" y="14.4" width="14" height="3.6" rx="1.8" fill="url(#plx-tt-grad)" opacity="0.78" />
-    </svg>
-  );
-}
-
 function TweetTranslateCard({
   uiLang,
+  kind,
   theme,
   expanded,
   hideOrig,
@@ -122,8 +247,19 @@ function TweetTranslateCard({
 
   if (!expanded) {
     const hasCached = Boolean(translated.trim());
+    const btnLabel = hasCached
+      ? t('xTweetExpandBtn')
+      : kind === 'bio'
+        ? t('xBioTranslateBtn')
+        : t('xTweetTranslateBtn');
     return (
-      <div class="plx-tt-wrap" data-theme={theme} onClick={stopNav} onMouseDown={stopNav} onPointerDown={stopNav}>
+      <div
+        class={`plx-tt-wrap ${kind === 'bio' ? 'is-bio' : ''}`}
+        data-theme={theme}
+        onClick={stopNav}
+        onMouseDown={stopNav}
+        onPointerDown={stopNav}
+      >
         <button
           type="button"
           class={`plx-tt-trigger ${hasCached ? 'has-result' : ''}`}
@@ -134,7 +270,7 @@ function TweetTranslateCard({
           }}
         >
           <ParalineMiniIcon size={12} />
-          <span>{hasCached ? t('xTweetExpandBtn') : t('xTweetTranslateBtn')}</span>
+          <span>{btnLabel}</span>
         </button>
       </div>
     );
@@ -142,7 +278,7 @@ function TweetTranslateCard({
 
   return (
     <div
-      class="plx-tt-wrap"
+      class={`plx-tt-wrap ${kind === 'bio' ? 'is-bio' : ''}`}
       data-theme={theme}
       onClick={stopNav}
       onMouseDown={stopNav}
@@ -235,8 +371,146 @@ function TweetTranslateCard({
   );
 }
 
+// ---------------- 2. X Article Top Translate Bar ----------------
+interface ArticleBarProps {
+  uiLang: UiLang;
+  theme: XTheme;
+  active: boolean;
+  hideOrig: boolean;
+  loading: boolean;
+  doneCount: number;
+  totalCount: number;
+  engine: string;
+  error: string;
+  onStart: () => void;
+  onToggleHideOrig: () => void;
+  onRetranslate: () => void;
+  onRestore: () => void;
+}
+
+function ArticleTranslateBar({
+  uiLang,
+  theme,
+  active,
+  hideOrig,
+  loading,
+  doneCount,
+  totalCount,
+  engine,
+  error,
+  onStart,
+  onToggleHideOrig,
+  onRetranslate,
+  onRestore,
+}: ArticleBarProps) {
+  const t = createTranslator(uiLang);
+  const stopNav = (e: Event) => e.stopPropagation();
+
+  if (!active) {
+    return (
+      <div class="plx-art-bar-wrap" data-theme={theme} onClick={stopNav} onMouseDown={stopNav} onPointerDown={stopNav}>
+        <button
+          type="button"
+          class="plx-art-cta"
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onStart();
+          }}
+        >
+          <ParalineMiniIcon size={14} />
+          <span>{t('xArticleTranslateBtn')}</span>
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div class="plx-art-bar-wrap" data-theme={theme} onClick={stopNav} onMouseDown={stopNav} onPointerDown={stopNav}>
+      <div class="plx-art-bar">
+        <div class="plx-art-status">
+          <ParalineMiniIcon size={13} />
+          <span class="plx-art-status-label">
+            {loading
+              ? `${t('xArticleTranslating')}${totalCount > 0 ? ` (${doneCount}/${totalCount})` : ''}`
+              : t('xArticleTranslated')}
+          </span>
+          {engine && !loading && <span class="plx-tt-engine">· {engine}</span>}
+        </div>
+
+        <div class="plx-tt-acts">
+          <button
+            type="button"
+            class={`plx-tt-act ${hideOrig ? 'active' : ''}`}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onToggleHideOrig();
+            }}
+          >
+            {hideOrig ? t('xTweetShowOrig') : t('xTweetHideOrig')}
+          </button>
+          <button
+            type="button"
+            class="plx-tt-act"
+            disabled={loading}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onRetranslate();
+            }}
+          >
+            {t('xTweetRetranslate')}
+          </button>
+          <button
+            type="button"
+            class="plx-tt-act"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onRestore();
+            }}
+          >
+            {t('xArticleRestore')}
+          </button>
+        </div>
+      </div>
+      {error && <div class="plx-tt-err-sub">{error}</div>}
+    </div>
+  );
+}
+
+interface ArticleBlockNode {
+  id: number;
+  el: HTMLElement;
+  transEl: HTMLDivElement;
+  text: string;
+  isHeading: boolean;
+  done: boolean;
+  queued: boolean;
+}
+
+interface ArticleState {
+  container: HTMLElement;
+  anchor: HTMLElement;
+  host: HTMLElement;
+  mount: HTMLElement;
+  active: boolean;
+  hideOrig: boolean;
+  engine: string;
+  error: string;
+  skipCache: boolean;
+  blocks: Map<number, ArticleBlockNode>;
+  blockByEl: WeakMap<HTMLElement, ArticleBlockNode>;
+  io: IntersectionObserver | null;
+  queuedIds: number[];
+  flushTimer: number | null;
+  inFlightReqs: Map<number, number[]>;
+}
+
 const TWEET_TRANSLATE_CSS = `
-  .plx-tt-wrap {
+  .plx-tt-wrap,
+  .plx-art-bar-wrap {
     --card-bg: #f8fafc;
     --card-border: rgba(99, 102, 241, 0.16);
     --card-div: rgba(15, 23, 42, 0.07);
@@ -244,7 +518,7 @@ const TWEET_TRANSLATE_CSS = `
     --muted: #64748b;
     --accent: #4f46e5;
     --accent-soft: rgba(79, 70, 229, 0.10);
-    --accent-soft-hover: rgba(79, 70, 229, 0.15);
+    --accent-soft-hover: rgba(79, 70, 229, 0.16);
     --skel: rgba(148, 163, 184, 0.28);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", sans-serif;
     margin-top: 6px;
@@ -254,7 +528,11 @@ const TWEET_TRANSLATE_CSS = `
     display: block;
     cursor: default;
   }
-  .plx-tt-wrap[data-theme="dim"] {
+  .plx-tt-wrap.is-bio {
+    margin-top: 4px;
+  }
+  .plx-tt-wrap[data-theme="dim"],
+  .plx-art-bar-wrap[data-theme="dim"] {
     --card-bg: rgba(99, 102, 241, 0.08);
     --card-border: rgba(129, 140, 248, 0.22);
     --card-div: rgba(255, 255, 255, 0.08);
@@ -265,7 +543,8 @@ const TWEET_TRANSLATE_CSS = `
     --accent-soft-hover: rgba(129, 140, 248, 0.22);
     --skel: rgba(139, 152, 165, 0.26);
   }
-  .plx-tt-wrap[data-theme="dark"] {
+  .plx-tt-wrap[data-theme="dark"],
+  .plx-art-bar-wrap[data-theme="dark"] {
     --card-bg: rgba(99, 102, 241, 0.09);
     --card-border: rgba(129, 140, 248, 0.24);
     --card-div: rgba(255, 255, 255, 0.09);
@@ -294,6 +573,11 @@ const TWEET_TRANSLATE_CSS = `
     cursor: pointer;
     opacity: 0.86;
     transition: background 0.15s ease, opacity 0.15s ease, transform 0.12s ease;
+  }
+  .plx-tt-wrap.is-bio .plx-tt-trigger {
+    font-size: 12px;
+    padding: 2px 7px 2px 5px;
+    margin-left: -5px;
   }
   .plx-tt-trigger:hover {
     background: var(--accent-soft);
@@ -347,6 +631,9 @@ const TWEET_TRANSLATE_CSS = `
     min-width: 0;
     padding: 9px 12px 7px;
   }
+  .plx-tt-wrap.is-bio .plx-tt-inner {
+    padding: 7px 10px 6px;
+  }
   .plx-tt-body {
     font-size: 15px;
     line-height: 1.56;
@@ -355,6 +642,10 @@ const TWEET_TRANSLATE_CSS = `
     word-break: break-word;
     user-select: text;
     -webkit-user-select: text;
+  }
+  .plx-tt-wrap.is-bio .plx-tt-body {
+    font-size: 13.5px;
+    line-height: 1.5;
   }
   .plx-tt-body.streaming::after {
     content: " ▍";
@@ -401,7 +692,7 @@ const TWEET_TRANSLATE_CSS = `
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 6px;
     flex-wrap: wrap;
     margin-top: 8px;
     padding-top: 6px;
@@ -426,7 +717,9 @@ const TWEET_TRANSLATE_CSS = `
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 150px;
+    max-width: 140px;
+    color: var(--muted);
+    font-size: 11px;
   }
   .plx-tt-acts {
     display: inline-flex;
@@ -463,6 +756,56 @@ const TWEET_TRANSLATE_CSS = `
     opacity: 0.45;
     cursor: not-allowed;
   }
+
+  /* X Article top translate bar */
+  .plx-art-bar-wrap {
+    margin: 10px 0 14px;
+  }
+  .plx-art-cta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 13px;
+    border-radius: 999px;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    color: var(--accent);
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.3;
+    cursor: pointer;
+    transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+  }
+  .plx-art-cta:hover {
+    background: var(--accent-soft);
+    border-color: var(--accent);
+  }
+  .plx-art-cta:active {
+    transform: scale(0.98);
+  }
+  .plx-art-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px 12px;
+    border-radius: 11px;
+    border: 1px solid var(--card-border);
+    background: var(--card-bg);
+    animation: plx-tt-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .plx-art-status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  .plx-art-status-label {
+    color: var(--accent);
+  }
 `;
 
 export class XTweetTranslator {
@@ -474,6 +817,9 @@ export class XTweetTranslator {
   private stateByEl = new WeakMap<HTMLElement, TweetWidgetState>();
   private states = new Set<TweetWidgetState>();
   private activeReqs = new Map<number, TweetWidgetState>();
+  private articleByContainer = new WeakMap<HTMLElement, ArticleState>();
+  private articles = new Set<ArticleState>();
+  private articleReqMap = new Map<number, ArticleState>();
   private scanTimer: number | null = null;
   private mo: MutationObserver | null = null;
 
@@ -516,6 +862,9 @@ export class XTweetTranslator {
       for (const st of this.states) {
         if (st.el.isConnected && st.host.isConnected) this.renderState(st);
       }
+      for (const art of this.articles) {
+        if (art.container.isConnected && art.host.isConnected) this.renderArticleBar(art);
+      }
     }
   }
 
@@ -535,6 +884,15 @@ export class XTweetTranslator {
     }
     this.states.clear();
     this.activeReqs.clear();
+
+    for (const art of this.articles) {
+      this.restoreArticle(art);
+      art.host.remove();
+      this.articleByContainer.delete(art.container);
+    }
+    this.articles.clear();
+    this.articleReqMap.clear();
+
     try {
       this.port?.postMessage({ type: 'cancel' });
       this.port?.disconnect();
@@ -547,53 +905,114 @@ export class XTweetTranslator {
     const port = chrome.runtime.connect({ name: 'paraline-batch' });
     port.onMessage.addListener((msg) => {
       const reqId = Number(msg.req || 0);
-      const st = this.activeReqs.get(reqId);
-      if (!st || st.reqId !== reqId) return;
 
-      if (msg.type === 'partial') {
-        st.translated = String(msg.text || '');
-        this.renderState(st);
-        return;
-      }
-      if (msg.type === 'item') {
-        st.translated = String(msg.text || '');
-        if (msg.engine) st.engine = String(msg.engine);
-        st.loading = false;
-        st.error = '';
-        this.renderState(st);
-        return;
-      }
-      if (msg.type === 'done') {
-        if (msg.engine && !st.engine) st.engine = String(msg.engine);
-        st.loading = false;
-        if (msg.error && !st.translated) {
-          st.error = String(msg.error);
+      // 1. Check inline tweet / bio widget requests
+      const st = this.activeReqs.get(reqId);
+      if (st && st.reqId === reqId) {
+        if (msg.type === 'partial') {
+          st.translated = String(msg.text || '');
+          this.renderState(st);
+          return;
         }
-        this.activeReqs.delete(reqId);
-        st.reqId = 0;
-        this.renderState(st);
+        if (msg.type === 'item') {
+          st.translated = String(msg.text || '');
+          if (msg.engine) st.engine = String(msg.engine);
+          st.loading = false;
+          st.error = '';
+          this.renderState(st);
+          return;
+        }
+        if (msg.type === 'done') {
+          if (msg.engine && !st.engine) st.engine = String(msg.engine);
+          st.loading = false;
+          if (msg.error && !st.translated) st.error = String(msg.error);
+          this.activeReqs.delete(reqId);
+          st.reqId = 0;
+          this.renderState(st);
+        }
+        return;
+      }
+
+      // 2. Check X Article progressive batch requests
+      const art = this.articleReqMap.get(reqId);
+      if (art) {
+        if (msg.type === 'partial' || msg.type === 'item') {
+          const blk = art.blocks.get(Number(msg.id));
+          if (!blk) return;
+          blk.transEl.textContent = String(msg.text || '');
+          if (msg.type === 'item') {
+            blk.transEl.classList.remove('loading');
+            blk.done = true;
+            if (msg.engine) art.engine = String(msg.engine);
+            if (art.hideOrig) blk.el.style.display = 'none';
+            this.renderArticleBar(art);
+          }
+          return;
+        }
+        if (msg.type === 'done') {
+          if (msg.engine && !art.engine) art.engine = String(msg.engine);
+          const ids = art.inFlightReqs.get(reqId) || [];
+          art.inFlightReqs.delete(reqId);
+          this.articleReqMap.delete(reqId);
+          for (const id of ids) {
+            const blk = art.blocks.get(id);
+            if (blk && !blk.done) {
+              blk.transEl.classList.remove('loading');
+              if (blk.transEl.textContent?.trim()) {
+                blk.done = true;
+                if (art.hideOrig) blk.el.style.display = 'none';
+              } else {
+                blk.transEl.remove();
+                blk.queued = false;
+              }
+            }
+          }
+          if (msg.error) art.error = String(msg.error);
+          this.renderArticleBar(art);
+        }
       }
     });
+
     port.onDisconnect.addListener(() => {
       this.port = null;
       const t = createTranslator(this.settings.uiLang);
       const lastErr = chrome.runtime.lastError?.message || '';
+      const errMsg = /invalidated/i.test(lastErr) ? t('toastContextInvalidated') : t('toastDisconnected');
+
       for (const st of this.activeReqs.values()) {
         if (st.loading) {
           st.loading = false;
           st.reqId = 0;
-          if (!st.translated) {
-            st.error = /invalidated/i.test(lastErr) ? t('toastContextInvalidated') : t('toastDisconnected');
-          }
+          if (!st.translated) st.error = errMsg;
           this.renderState(st);
         }
       }
       this.activeReqs.clear();
+
+      for (const [reqId, art] of this.articleReqMap.entries()) {
+        const ids = art.inFlightReqs.get(reqId) || [];
+        art.inFlightReqs.delete(reqId);
+        for (const id of ids) {
+          const blk = art.blocks.get(id);
+          if (blk && !blk.done) {
+            blk.transEl.classList.remove('loading');
+            if (!blk.transEl.textContent?.trim()) {
+              blk.transEl.remove();
+              blk.queued = false;
+            }
+          }
+        }
+        art.error = errMsg;
+        this.renderArticleBar(art);
+      }
+      this.articleReqMap.clear();
     });
+
     this.port = port;
     return port;
   }
 
+  // ---------------- Inline Tweet / Bio Logic ----------------
   private cancelStateReq(st: TweetWidgetState) {
     if (!st.reqId) return;
     const oldId = st.reqId;
@@ -648,6 +1067,7 @@ export class XTweetTranslator {
     render(
       <TweetTranslateCard
         uiLang={this.settings.uiLang}
+        kind={st.kind}
         theme={this.getTheme()}
         expanded={st.expanded}
         hideOrig={st.hideOrig}
@@ -701,76 +1121,390 @@ export class XTweetTranslator {
     );
   }
 
-  scan() {
-    if (!this.settings.xComposer.tweetTranslateButton) return;
+  private attachInlineWidget(el: HTMLElement, kind: InlineKind, targetLang: TargetLang) {
+    if (el.closest('[contenteditable="true"]')) return;
 
-    // Garbage-collect detached tweet widgets (X virtual scroll recycles off-screen tweets)
-    for (const st of this.states) {
-      if (!st.el.isConnected) {
-        this.cancelStateReq(st);
-        st.host.remove();
-        this.states.delete(st);
-        this.stateByEl.delete(st.el);
+    const existing = this.stateByEl.get(el);
+    if (el.dataset.paralineState) {
+      if (existing) {
+        if (existing.hideOrig) {
+          existing.hideOrig = false;
+          el.style.display = '';
+        }
+        existing.host.style.display = 'none';
+      }
+      return;
+    } else if (existing && existing.host.style.display === 'none') {
+      existing.host.style.display = '';
+    }
+
+    const text = extractTweetText(el);
+    const ok = isTranslatableTweet(text, targetLang);
+
+    if (existing) {
+      if (existing.sourceText !== text) {
+        this.cancelStateReq(existing);
+        if (existing.hideOrig) {
+          existing.hideOrig = false;
+          el.style.display = '';
+        }
+        existing.sourceText = text;
+        existing.translated = '';
+        existing.engine = '';
+        existing.error = '';
+        existing.loading = false;
+        existing.expanded = false;
+        if (!ok) {
+          existing.host.remove();
+          this.states.delete(existing);
+          this.stateByEl.delete(el);
+          return;
+        }
+        if (!existing.host.isConnected) {
+          el.insertAdjacentElement('afterend', existing.host);
+        }
+        this.renderState(existing);
+      }
+      return;
+    }
+
+    if (!ok) return;
+
+    const host = document.createElement('div');
+    host.className = 'plx-tt-host';
+    host.setAttribute('data-paraline-ignore', '1');
+    host.addEventListener('click', (e) => e.stopPropagation());
+    host.addEventListener('mousedown', (e) => e.stopPropagation());
+    host.addEventListener('pointerdown', (e) => e.stopPropagation());
+
+    const shadow = host.attachShadow({ mode: 'open' });
+    const style = document.createElement('style');
+    style.textContent = TWEET_TRANSLATE_CSS;
+    const mount = document.createElement('div');
+    shadow.append(style, mount);
+
+    el.insertAdjacentElement('afterend', host);
+
+    const st: TweetWidgetState = {
+      id: this.nextId++,
+      kind,
+      el,
+      host,
+      mount,
+      sourceText: text,
+      expanded: false,
+      hideOrig: false,
+      loading: false,
+      translated: '',
+      engine: '',
+      error: '',
+      copied: false,
+      reqId: 0,
+    };
+    this.stateByEl.set(el, st);
+    this.states.add(st);
+    this.renderState(st);
+  }
+
+  // ---------------- X Article Progressive Translation ----------------
+  private collectArticleBlocks(container: HTMLElement, targetLang: TargetLang): Array<{ el: HTMLElement; text: string; isHeading: boolean }> {
+    const out: Array<{ el: HTMLElement; text: string; isHeading: boolean }> = [];
+    const seen = new Set<HTMLElement>();
+
+    const add = (el: HTMLElement, isHeading: boolean) => {
+      if (seen.has(el)) return;
+      if (el.closest('[data-paraline-ignore], pre, code, .longform-code-block')) return;
+      if (el.dataset.paralineState) return;
+      const text = extractTweetText(el);
+      if (!isTranslatableTweet(text, targetLang)) return;
+      seen.add(el);
+      out.push({ el, text, isHeading });
+    };
+
+    const titleEl = container.querySelector<HTMLElement>('[data-testid="twitter-article-title"]');
+    if (titleEl) add(titleEl, true);
+
+    const rich = container.querySelector<HTMLElement>('[data-testid="longformRichTextComponent"]') || container;
+    const draftBlocks = rich.querySelectorAll<HTMLElement>('[data-block="true"]');
+    if (draftBlocks.length > 0) {
+      draftBlocks.forEach((b) => {
+        const isHeading =
+          b.tagName === 'H1' ||
+          b.tagName === 'H2' ||
+          b.tagName === 'H3' ||
+          b.classList.contains('longform-header-one') ||
+          b.classList.contains('longform-header-two');
+        add(b, isHeading);
+      });
+    } else {
+      rich.querySelectorAll<HTMLElement>('h1, h2, h3, h4, p, li, blockquote').forEach((b) => {
+        if (b.querySelector('p, h1, h2, h3, ul, ol')) return;
+        const isHeading = b.tagName === 'H1' || b.tagName === 'H2' || b.tagName === 'H3';
+        add(b, isHeading);
+      });
+    }
+
+    return out;
+  }
+
+  private renderArticleBar(art: ArticleState) {
+    if (!art.host.isConnected) return;
+    let doneCount = 0;
+    for (const blk of art.blocks.values()) {
+      if (blk.done) doneCount++;
+    }
+    const totalCount = art.blocks.size;
+    const loading = art.active && (art.inFlightReqs.size > 0 || art.queuedIds.length > 0 || (totalCount > 0 && doneCount === 0 && !art.error));
+
+    render(
+      <ArticleTranslateBar
+        uiLang={this.settings.uiLang}
+        theme={this.getTheme()}
+        active={art.active}
+        hideOrig={art.hideOrig}
+        loading={loading}
+        doneCount={doneCount}
+        totalCount={totalCount}
+        engine={art.engine}
+        error={art.error}
+        onStart={() => this.startArticleTranslation(art, false)}
+        onToggleHideOrig={() => {
+          art.hideOrig = !art.hideOrig;
+          for (const blk of art.blocks.values()) {
+            if (blk.done) {
+              blk.el.style.display = art.hideOrig ? 'none' : '';
+              blk.transEl.classList.toggle('solo', art.hideOrig);
+            }
+          }
+          this.renderArticleBar(art);
+        }}
+        onRetranslate={() => this.startArticleTranslation(art, true)}
+        onRestore={() => {
+          this.restoreArticle(art);
+          this.renderArticleBar(art);
+        }}
+      />,
+      art.mount,
+    );
+  }
+
+  private restoreArticle(art: ArticleState) {
+    if (art.flushTimer) {
+      clearTimeout(art.flushTimer);
+      art.flushTimer = null;
+    }
+    art.io?.disconnect();
+    art.io = null;
+
+    for (const reqId of art.inFlightReqs.keys()) {
+      this.articleReqMap.delete(reqId);
+      try {
+        this.port?.postMessage({ type: 'cancel', req: reqId });
+      } catch {}
+    }
+    art.inFlightReqs.clear();
+    art.queuedIds = [];
+
+    for (const blk of art.blocks.values()) {
+      blk.el.style.display = '';
+      blk.transEl.remove();
+      art.blockByEl.delete(blk.el);
+    }
+    art.blocks.clear();
+    art.active = false;
+    art.hideOrig = false;
+    art.error = '';
+    art.engine = '';
+  }
+
+  private startArticleTranslation(art: ArticleState, skipCache: boolean) {
+    const keepHideOrig = skipCache ? art.hideOrig : false;
+    this.restoreArticle(art);
+    ensureArticlePageStyles();
+
+    art.active = true;
+    art.hideOrig = keepHideOrig;
+    art.skipCache = skipCache;
+    art.error = '';
+
+    const theme = this.getTheme();
+    const collected = this.collectArticleBlocks(art.container, this.settings.targetLang);
+
+    art.io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const el = entry.target as HTMLElement;
+          art.io?.unobserve(el);
+          const blk = art.blockByEl.get(el);
+          if (blk) this.enqueueArticleBlock(art, blk);
+        }
+      },
+      { rootMargin: '380px 0px' },
+    );
+
+    for (const item of collected) {
+      const id = this.nextId++;
+      const transEl = document.createElement('div');
+      transEl.className = `plx-art-trans loading${item.isHeading ? ' heading' : ''}${art.hideOrig ? ' solo' : ''}`;
+      transEl.dataset.theme = theme;
+      transEl.setAttribute('data-paraline-ignore', '1');
+      transEl.addEventListener('click', (e) => e.stopPropagation());
+      transEl.addEventListener('mousedown', (e) => e.stopPropagation());
+
+      const blk: ArticleBlockNode = {
+        id,
+        el: item.el,
+        transEl,
+        text: item.text,
+        isHeading: item.isHeading,
+        done: false,
+        queued: false,
+      };
+      art.blocks.set(id, blk);
+      art.blockByEl.set(item.el, blk);
+      art.io.observe(item.el);
+    }
+
+    this.renderArticleBar(art);
+  }
+
+  private enqueueArticleBlock(art: ArticleState, blk: ArticleBlockNode) {
+    if (!art.active || blk.queued || blk.done) return;
+    blk.queued = true;
+    if (!blk.transEl.isConnected) {
+      blk.el.insertAdjacentElement('afterend', blk.transEl);
+    }
+    art.queuedIds.push(blk.id);
+    if (!art.flushTimer) {
+      art.flushTimer = window.setTimeout(() => {
+        art.flushTimer = null;
+        this.flushArticleBatches(art);
+      }, 90);
+    }
+  }
+
+  private flushArticleBatches(art: ArticleState) {
+    if (!art.active || art.queuedIds.length === 0) return;
+    const MAX_ITEMS = 8;
+    const MAX_CHARS = 1600;
+    let batch: Array<{ id: number; text: string }> = [];
+    let chars = 0;
+
+    const dispatch = () => {
+      if (!batch.length) return;
+      const req = this.reqSeq++;
+      const ids = batch.map((b) => b.id);
+      art.inFlightReqs.set(req, ids);
+      this.articleReqMap.set(req, art);
+      try {
+        this.getPort().postMessage({
+          type: 'batch',
+          req,
+          domain: 'web',
+          targetLang: this.settings.targetLang,
+          skipCache: art.skipCache,
+          items: batch,
+        });
+      } catch (err) {
+        this.port = null;
+        art.inFlightReqs.delete(req);
+        this.articleReqMap.delete(req);
+        const msg = String((err as Error)?.message || err || '');
+        const t = createTranslator(this.settings.uiLang);
+        art.error = /invalidated/i.test(msg) ? t('toastContextInvalidated') : msg || t('toastDisconnected');
+        for (const id of ids) {
+          const blk = art.blocks.get(id);
+          if (blk && !blk.done) {
+            blk.transEl.remove();
+            blk.queued = false;
+          }
+        }
+      }
+      batch = [];
+      chars = 0;
+    };
+
+    while (art.queuedIds.length > 0) {
+      const id = art.queuedIds.shift()!;
+      const blk = art.blocks.get(id);
+      if (!blk || !blk.el.isConnected) continue;
+      if (batch.length >= MAX_ITEMS || (batch.length > 0 && chars + blk.text.length > MAX_CHARS)) {
+        dispatch();
+      }
+      batch.push({ id: blk.id, text: blk.text });
+      chars += blk.text.length;
+    }
+    dispatch();
+    this.renderArticleBar(art);
+  }
+
+  private scanArticles(targetLang: TargetLang) {
+    // Garbage-collect detached article views
+    for (const art of this.articles) {
+      if (!art.container.isConnected) {
+        this.restoreArticle(art);
+        art.host.remove();
+        this.articles.delete(art);
+        this.articleByContainer.delete(art.container);
       }
     }
 
-    const targetLang = this.settings.targetLang;
-    document.querySelectorAll<HTMLElement>(TWEET_TEXT_SEL).forEach((el) => {
-      // Never inject into editable composer boxes
-      if (el.closest('[contenteditable="true"]')) return;
+    const containers = new Set<HTMLElement>();
+    document.querySelectorAll<HTMLElement>('[data-testid="twitterArticleReadView"]').forEach((el) => containers.add(el));
+    document.querySelectorAll<HTMLElement>('[data-testid="longformRichTextComponent"]').forEach((rich) => {
+      const wrapper =
+        rich.closest<HTMLElement>('[data-testid="twitterArticleReadView"]') ||
+        rich.closest<HTMLElement>('article[data-testid="tweet"]') ||
+        rich.parentElement;
+      if (wrapper) containers.add(wrapper);
+    });
 
-      // If full-page web translator is actively translating this tweet, hide our per-tweet widget to avoid double translation
-      const existing = this.stateByEl.get(el);
-      if (el.dataset.paralineState) {
-        if (existing) {
-          if (existing.hideOrig) {
-            existing.hideOrig = false;
-            el.style.display = '';
+    containers.forEach((container) => {
+      const existingArt = this.articleByContainer.get(container);
+      if (existingArt) {
+        if (existingArt.active && existingArt.io) {
+          const theme = this.getTheme();
+          const fresh = this.collectArticleBlocks(container, targetLang);
+          let added = false;
+          for (const item of fresh) {
+            if (existingArt.blockByEl.has(item.el)) continue;
+            const id = this.nextId++;
+            const transEl = document.createElement('div');
+            transEl.className = `plx-art-trans loading${item.isHeading ? ' heading' : ''}${existingArt.hideOrig ? ' solo' : ''}`;
+            transEl.dataset.theme = theme;
+            transEl.setAttribute('data-paraline-ignore', '1');
+            transEl.addEventListener('click', (e) => e.stopPropagation());
+            transEl.addEventListener('mousedown', (e) => e.stopPropagation());
+            const blk: ArticleBlockNode = {
+              id,
+              el: item.el,
+              transEl,
+              text: item.text,
+              isHeading: item.isHeading,
+              done: false,
+              queued: false,
+            };
+            existingArt.blocks.set(id, blk);
+            existingArt.blockByEl.set(item.el, blk);
+            existingArt.io.observe(item.el);
+            added = true;
           }
-          existing.host.style.display = 'none';
-        }
-        return;
-      } else if (existing && existing.host.style.display === 'none') {
-        existing.host.style.display = '';
-      }
-
-      const text = extractTweetText(el);
-      const ok = isTranslatableTweet(text, targetLang);
-
-      if (existing) {
-        // Handle X virtual DOM reuse or "Show more" text expansion
-        if (existing.sourceText !== text) {
-          this.cancelStateReq(existing);
-          if (existing.hideOrig) {
-            existing.hideOrig = false;
-            el.style.display = '';
-          }
-          existing.sourceText = text;
-          existing.translated = '';
-          existing.engine = '';
-          existing.error = '';
-          existing.loading = false;
-          existing.expanded = false;
-          if (!ok) {
-            existing.host.remove();
-            this.states.delete(existing);
-            this.stateByEl.delete(el);
-            return;
-          }
-          if (!existing.host.isConnected) {
-            el.insertAdjacentElement('afterend', existing.host);
-          }
-          this.renderState(existing);
+          if (added) this.renderArticleBar(existingArt);
         }
         return;
       }
+      const anchor =
+        container.querySelector<HTMLElement>('[data-testid="longformRichTextComponent"]') ||
+        container.querySelector<HTMLElement>('[data-testid="twitter-article-title"]');
+      if (!anchor) return;
 
-      if (!ok) return;
+      const sampleBlocks = this.collectArticleBlocks(container, targetLang);
+      if (sampleBlocks.length === 0) return;
 
       const host = document.createElement('div');
-      host.className = 'plx-tt-host';
+      host.className = 'plx-art-host';
       host.setAttribute('data-paraline-ignore', '1');
-      // Prevent any click/pointer event inside our widget from triggering X's article navigation
       host.addEventListener('click', (e) => e.stopPropagation());
       host.addEventListener('mousedown', (e) => e.stopPropagation());
       host.addEventListener('pointerdown', (e) => e.stopPropagation());
@@ -781,26 +1515,62 @@ export class XTweetTranslator {
       const mount = document.createElement('div');
       shadow.append(style, mount);
 
-      el.insertAdjacentElement('afterend', host);
+      if (anchor.getAttribute('data-testid') === 'longformRichTextComponent') {
+        anchor.insertAdjacentElement('beforebegin', host);
+      } else {
+        anchor.insertAdjacentElement('afterend', host);
+      }
 
-      const st: TweetWidgetState = {
-        id: this.nextId++,
-        el,
+      const art: ArticleState = {
+        container,
+        anchor,
         host,
         mount,
-        sourceText: text,
-        expanded: false,
+        active: false,
         hideOrig: false,
-        loading: false,
-        translated: '',
         engine: '',
         error: '',
-        copied: false,
-        reqId: 0,
+        skipCache: false,
+        blocks: new Map(),
+        blockByEl: new WeakMap(),
+        io: null,
+        queuedIds: [],
+        flushTimer: null,
+        inFlightReqs: new Map(),
       };
-      this.stateByEl.set(el, st);
-      this.states.add(st);
-      this.renderState(st);
+      this.articleByContainer.set(container, art);
+      this.articles.add(art);
+      this.renderArticleBar(art);
     });
+  }
+
+  // ---------------- Main Scanner ----------------
+  scan() {
+    if (!this.settings.xComposer.tweetTranslateButton) return;
+
+    // Garbage-collect detached tweet / bio widgets
+    for (const st of this.states) {
+      if (!st.el.isConnected) {
+        this.cancelStateReq(st);
+        st.host.remove();
+        this.states.delete(st);
+        this.stateByEl.delete(st.el);
+      }
+    }
+
+    const targetLang = this.settings.targetLang;
+
+    // 1. Standard & Quote Tweets
+    document.querySelectorAll<HTMLElement>(TWEET_TEXT_SEL).forEach((el) => {
+      this.attachInlineWidget(el, 'tweet', targetLang);
+    });
+
+    // 2. Profile Bios, Sidebar "Relevant People" UserCells & HoverCards
+    findBioElements().forEach((el) => {
+      this.attachInlineWidget(el, 'bio', targetLang);
+    });
+
+    // 3. X Articles (Long-form posts)
+    this.scanArticles(targetLang);
   }
 }

@@ -27,6 +27,9 @@ const PRIMARY_SELECTOR = [
   'time',
   'summary',
   '[data-testid="tweetText"]',
+  '[data-testid="UserDescription"]',
+  '[data-testid="twitter-article-title"]',
+  '[data-testid="longformRichTextComponent"] [data-block="true"]',
 ].join(',');
 
 const INTERACTIVE_SELECTOR = 'a, button, [role="button"], [role="link"], [role="tab"], span, div';
@@ -82,7 +85,8 @@ function isIgnoredElement(el: HTMLElement, scope: TranslateScope): boolean {
     if (
       cur.hasAttribute('data-paraline-ignore') ||
       cur.classList.contains('paraline-trans') ||
-      cur.classList.contains('paraline-orig')
+      cur.classList.contains('paraline-orig') ||
+      cur.classList.contains('longform-code-block')
     ) {
       return true;
     }
@@ -188,7 +192,16 @@ function isSidebarTocItem(el: HTMLElement): boolean {
 
 export function classifyElement(el: HTMLElement, text: string): ElementKind {
   const tag = el.tagName;
-  if (tag === 'H1' || tag === 'H2' || tag === 'H3') return 'heading';
+  if (
+    tag === 'H1' ||
+    tag === 'H2' ||
+    tag === 'H3' ||
+    el.getAttribute('data-testid') === 'twitter-article-title' ||
+    el.classList.contains('longform-header-one') ||
+    el.classList.contains('longform-header-two')
+  ) {
+    return 'heading';
+  }
   if (tag === 'H4') {
     const fs = parseFloat(getComputedStyle(el).fontSize || '16');
     if (fs >= 20) return 'heading';
