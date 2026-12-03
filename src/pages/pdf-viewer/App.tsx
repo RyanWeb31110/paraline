@@ -16,29 +16,27 @@ interface ParagraphBlock {
   orig: string;
   trans: string;
   loading: boolean;
+  cached?: boolean;
 }
 
-function groupTextItemsIntoParagraphs(items: Array<{ str?: string; transform?: number[]; hasEOL?: boolean }>): string[] {
-  const lines: Array<{ y: number; text: string }> = [];
-  for (const item of items) {
-    const str = (item.str || '').trim();
-    if (!str) continue;
-    const y = Math.round((item.transform?.[5] ?? 0) / 3) * 3;
-    const last = lines[lines.length - 1];
-    if (last && Math.abs(last.y - y) <= 4) {
-      last.text += (last.text.endsWith('-') ? '' : ' ') + str;
-    } else {
-      lines.push({ y, text: str });
-    }
-  }
+interface PdfTextItem {
+  str?: string;
+  transform?: number[];
+  width?: number;
+  hasEOL?: boolean;
+}
+
+function groupLinesToParagraphs(lines: Array<{ y: number; text: string }>): string[] {
   const paragraphs: string[] = [];
   let buf = '';
   let prevY: number | null = null;
   for (const ln of lines) {
     const gap = prevY !== null ? Math.abs(prevY - ln.y) : 0;
-    if (buf && (gap > 22 || buf.length > 480)) {
+    if (buf && (gap > 20 || buf.length > 520)) {
       paragraphs.push(buf.trim());
       buf = ln.text;
+    } else if (buf && buf.endsWith('-')) {
+      buf = buf.slice(0, -1) + ln.text;
     } else {
       buf = buf ? `${buf} ${ln.text}` : ln.text;
     }
@@ -48,10 +46,77 @@ function groupTextItemsIntoParagraphs(items: Array<{ str?: string; transform?: n
   return paragraphs.filter((p) => p.length >= 6);
 }
 
+function buildLinesFromItems(items: Array<{ x: number; y: number; str: string }>): Array<{ y: number; text: string }> {
+  // Sort top-to-bottom (descending PDF Y), then left-to-right (ascending X)
+  const sorted = [...items].sort((a, b) => {
+    if (Math.abs(a.y - b.y) > 4) return b.y - a.y;
+    return a.x - b.x;
+  });
+  const lines: Array<{ y: number; text: string }> = [];
+  for (const it of sorted) {
+    const last = lines[lines.length - 1];
+    if (last && Math.abs(last.y - it.y) <= 4) {
+      last.text += (last.text.endsWith('-') ? '' : ' ') + it.str;
+    } else {
+      lines.push({ y: it.y, text: it.str });
+    }
+  }
+  return lines;
+}
+
+function groupTextItemsIntoParagraphs(rawItems: PdfTextItem[], pageWidth: number): string[] {
+  // Filter out empty items and 90-degree rotated margin watermarks (e.g. arXiv vertical side stamps)
+  const items: Array<{ x: number; xEnd: number; y: number; str: string }> = [];
+  for (const item of rawItems) {
+    const str = (item.str || '').trim();
+    if (!str) continue;
+    const t = item.transform || [1, 0, 0, 1, 0, 0];
+    // Rotated vertical text has |skew| > 0.5 * |scaleX|
+    if (Math.abs(t[1]) > Math.abs(t[0]) * 0.5) continue;
+    const x = t[4] ?? 0;
+    const y = Math.round((t[5] ?? 0) / 3) * 3;
+    const w = item.width ?? 0;
+    items.push({ x, xEnd: x + w, y, str });
+  }
+  if (items.length === 0) return [];
+
+  // Detect 2-column academic papers (e.g. ACL / CVPR / IEEE) cleanly
+  const midX = pageWidth * 0.5;
+  const crossing = items.filter((it) => it.x < midX - 18 && it.xEnd > midX + 18);
+  const leftItems = items.filter((it) => it.xEnd <= midX + 12);
+  const rightItems = items.filter((it) => it.x >= midX - 12);
+
+  const isTwoColumn =
+    pageWidth > 400 &&
+    leftItems.length >= 16 &&
+    rightItems.length >= 16 &&
+    crossing.length < items.length * 0.14;
+
+  if (isTwoColumn) {
+    // Keep full-width top header/title/abstract items above the columns intact, then left col, then right col
+    const topBandY = Math.max(
+      ...rightItems.map((i) => i.y),
+      0,
+    );
+    const fullTop = crossing.filter((it) => it.y >= topBandY - 12);
+    const colItems = items.filter((it) => !fullTop.includes(it));
+    const colLeft = colItems.filter((it) => it.x < midX);
+    const colRight = colItems.filter((it) => it.x >= midX);
+    return [
+      ...groupLinesToParagraphs(buildLinesFromItems(fullTop)),
+      ...groupLinesToParagraphs(buildLinesFromItems(colLeft)),
+      ...groupLinesToParagraphs(buildLinesFromItems(colRight)),
+    ];
+  }
+
+  return groupLinesToParagraphs(buildLinesFromItems(items));
+}
+
 export function PdfViewerApp() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const portRef = useRef<chrome.runtime.Port | null>(null);
   const reqSeqRef = useRef(1);
+  const activeRunRef = useRef(0);
 
   const [pdfDoc, setPdfDoc] = useState<pdfjsLib.PDFDocumentProxy | null>(null);
   const [docName, setDocName] = useState('');
@@ -62,10 +127,22 @@ export function PdfViewerApp() {
   const [targetLang, setTargetLang] = useState<TargetLang>('zh-CN');
   const [uiLang, setUiLang] = useState<UiLang>('auto');
   const [paragraphs, setParagraphs] = useState<ParagraphBlock[]>([]);
+  const [engineLabel, setEngineLabel] = useState('');
   const [status, setStatus] = useState('');
   const [translating, setTranslating] = useState(false);
 
   const t = createTranslator(uiLang);
+
+  function cancelActiveTranslation() {
+    activeRunRef.current++;
+    setTranslating(false);
+    setParagraphs((prev) => prev.map((p) => (p.loading ? { ...p, loading: false } : p)));
+    try {
+      portRef.current?.postMessage({ type: 'cancel' });
+      portRef.current?.disconnect();
+    } catch {}
+    portRef.current = null;
+  }
 
   useEffect(() => {
     void loadSettings().then((s) => {
@@ -88,6 +165,7 @@ export function PdfViewerApp() {
   }, []);
 
   async function openPdfData(data: Uint8Array | string, name: string) {
+    cancelActiveTranslation();
     setStatus(t('pdfParsing'));
     try {
       const task = typeof data === 'string' ? pdfjsLib.getDocument(data) : pdfjsLib.getDocument({ data });
@@ -124,10 +202,11 @@ export function PdfViewerApp() {
     await openPdfData(buf, file.name);
   }
 
-  // Render current PDF page and extract paragraphs
+  // 1. Render PDF canvas (zooming NEVER wipes extracted/translated paragraphs!)
   useEffect(() => {
     if (!pdfDoc) return;
     let cancelled = false;
+    let renderTask: pdfjsLib.RenderTask | null = null;
     (async () => {
       const page = await pdfDoc.getPage(pageNum);
       if (cancelled) return;
@@ -138,56 +217,191 @@ export function PdfViewerApp() {
         canvas.width = viewport.width;
         canvas.height = viewport.height;
         if (ctx) {
-          await page.render({ canvas, canvasContext: ctx, viewport }).promise;
+          renderTask = page.render({ canvas, canvasContext: ctx, viewport });
+          await renderTask.promise.catch(() => {});
         }
       }
+    })();
+    return () => {
+      cancelled = true;
+      try {
+        renderTask?.cancel();
+      } catch {}
+    };
+  }, [pdfDoc, pageNum, scale]);
+
+  // 2. Extract paragraphs & auto-restore cached translations for current page + targetLang
+  useEffect(() => {
+    if (!pdfDoc) return;
+    let cancelled = false;
+    cancelActiveTranslation();
+    setEngineLabel('');
+    setStatus('');
+
+    (async () => {
+      const page = await pdfDoc.getPage(pageNum);
+      if (cancelled) return;
+      const baseViewport = page.getViewport({ scale: 1 });
       const textContent = await page.getTextContent();
       if (cancelled) return;
       const grouped = groupTextItemsIntoParagraphs(
-        textContent.items as Array<{ str?: string; transform?: number[]; hasEOL?: boolean }>,
+        textContent.items as PdfTextItem[],
+        baseViewport.width,
       );
-      setParagraphs(grouped.map((orig, idx) => ({ id: idx + 1, orig, trans: '', loading: false })));
+      const blocks: ParagraphBlock[] = grouped.map((orig, idx) => ({
+        id: idx + 1,
+        orig,
+        trans: '',
+        loading: false,
+      }));
+      setParagraphs(blocks);
+
+      // Auto-restore cached translations for this page (0ms, 0 token)
+      if (blocks.length > 0) {
+        try {
+          const res = (await chrome.runtime.sendMessage({
+            type: 'lookupCache',
+            domain: 'pdf',
+            targetLang,
+            items: blocks.map((b) => ({ id: b.id, text: b.orig })),
+          })) as { ok?: boolean; engine?: string; hits?: Record<string, string> } | undefined;
+          if (cancelled || !res?.ok || !res.hits) return;
+          const hitKeys = Object.keys(res.hits);
+          if (hitKeys.length > 0) {
+            if (res.engine) setEngineLabel(res.engine);
+            setParagraphs((prev) =>
+              prev.map((p) => {
+                const hit = res.hits?.[String(p.id)];
+                return hit ? { ...p, trans: hit, cached: true } : p;
+              }),
+            );
+          }
+        } catch {}
+      }
     })();
     return () => {
       cancelled = true;
     };
-  }, [pdfDoc, pageNum, scale]);
+  }, [pdfDoc, pageNum, targetLang]);
 
-  function translateCurrentPage() {
+  function translateCurrentPage(skipCache = false) {
     if (!paragraphs.length) return;
+    cancelActiveTranslation();
+
+    const runId = ++activeRunRef.current;
+    const targets = skipCache ? paragraphs : paragraphs.filter((p) => !p.trans.trim());
+    if (targets.length === 0) return;
+
+    const targetIdSet = new Set(targets.map((p) => p.id));
     setTranslating(true);
     setStatus('');
-    setParagraphs((prev) => prev.map((p) => ({ ...p, loading: true })));
+    setParagraphs((prev) =>
+      prev.map((p) =>
+        targetIdSet.has(p.id)
+          ? { ...p, trans: skipCache ? '' : p.trans, loading: true, cached: false }
+          : p,
+      ),
+    );
 
+    // Split into fast mini-batches (max 5 paragraphs / 1400 chars per batch) so first paragraphs stream immediately!
+    const batches: Array<Array<{ id: number; text: string }>> = [];
+    let cur: Array<{ id: number; text: string }> = [];
+    let curChars = 0;
+    for (const p of targets) {
+      if (cur.length >= 5 || (cur.length > 0 && curChars + p.orig.length > 1400)) {
+        batches.push(cur);
+        cur = [];
+        curChars = 0;
+      }
+      cur.push({ id: p.id, text: p.orig });
+      curChars += p.orig.length;
+    }
+    if (cur.length) batches.push(cur);
+
+    let port: chrome.runtime.Port;
     try {
-      portRef.current?.disconnect();
-    } catch {}
-    const port = chrome.runtime.connect({ name: 'paraline-batch' });
-    portRef.current = port;
-    const req = reqSeqRef.current++;
+      port = chrome.runtime.connect({ name: 'paraline-batch' });
+      portRef.current = port;
+    } catch (err) {
+      setTranslating(false);
+      setParagraphs((prev) => prev.map((p) => ({ ...p, loading: false })));
+      setStatus(String((err as Error)?.message || err));
+      return;
+    }
+
+    const inFlight = new Map<number, number[]>();
+    let nextBatchIdx = 0;
+    const MAX_CONCURRENT = 2;
+
+    const pump = () => {
+      if (activeRunRef.current !== runId) return;
+      while (inFlight.size < MAX_CONCURRENT && nextBatchIdx < batches.length) {
+        const items = batches[nextBatchIdx++];
+        const req = reqSeqRef.current++;
+        inFlight.set(req, items.map((i) => i.id));
+        try {
+          port.postMessage({
+            type: 'batch',
+            req,
+            domain: 'pdf',
+            targetLang,
+            skipCache,
+            items,
+          });
+        } catch (err) {
+          inFlight.delete(req);
+          setStatus(String((err as Error)?.message || err));
+          break;
+        }
+      }
+      if (inFlight.size === 0 && nextBatchIdx >= batches.length) {
+        setTranslating(false);
+        setParagraphs((prev) => prev.map((p) => ({ ...p, loading: false })));
+      }
+    };
 
     port.onMessage.addListener((msg) => {
-      if (msg.req !== req) return;
+      if (activeRunRef.current !== runId) return;
+      const reqId = Number(msg.req || 0);
+      if (!inFlight.has(reqId)) return;
+
       if (msg.type === 'partial' || msg.type === 'item') {
+        if (msg.engine) setEngineLabel(String(msg.engine));
         setParagraphs((prev) =>
           prev.map((p) =>
-            p.id === msg.id ? { ...p, trans: String(msg.text || ''), loading: msg.type !== 'item' } : p,
+            p.id === msg.id
+              ? {
+                  ...p,
+                  trans: String(msg.text || ''),
+                  loading: msg.type !== 'item',
+                  cached: msg.type === 'item' ? Boolean(msg.cached) : p.cached,
+                }
+              : p,
           ),
         );
       } else if (msg.type === 'done') {
-        setTranslating(false);
-        setParagraphs((prev) => prev.map((p) => ({ ...p, loading: false })));
-        if (msg.error) setStatus(msg.error);
+        const ids = inFlight.get(reqId) || [];
+        inFlight.delete(reqId);
+        if (msg.engine) setEngineLabel(String(msg.engine));
+        if (msg.error) setStatus(String(msg.error));
+        const doneSet = new Set(ids);
+        setParagraphs((prev) => prev.map((p) => (doneSet.has(p.id) ? { ...p, loading: false } : p)));
+        pump();
       }
     });
 
-    port.postMessage({
-      type: 'batch',
-      req,
-      domain: 'pdf',
-      targetLang,
-      items: paragraphs.map((p) => ({ id: p.id, text: p.orig })),
+    port.onDisconnect.addListener(() => {
+      if (activeRunRef.current !== runId) return;
+      portRef.current = null;
+      if (inFlight.size > 0 || nextBatchIdx < batches.length) {
+        const lastErr = chrome.runtime.lastError?.message || '';
+        setStatus(lastErr || t('toastDisconnected'));
+      }
+      setTranslating(false);
+      setParagraphs((prev) => prev.map((p) => ({ ...p, loading: false })));
     });
+
+    pump();
   }
 
   function exportMarkdown() {
@@ -201,6 +415,10 @@ export function PdfViewerApp() {
     a.click();
     URL.revokeObjectURL(a.href);
   }
+
+  const hasAnyTrans = paragraphs.some((p) => p.trans);
+  const allTranslated = paragraphs.length > 0 && paragraphs.every((p) => p.trans);
+  const allCached = allTranslated && paragraphs.every((p) => p.cached);
 
   return (
     <div
@@ -307,14 +525,17 @@ export function PdfViewerApp() {
 
           <button
             type="button"
-            disabled={!paragraphs.length || translating}
+            disabled={!paragraphs.length}
             class="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-cyan-600 text-white text-xs font-semibold disabled:opacity-45 cursor-pointer"
-            onClick={translateCurrentPage}
+            onClick={() => {
+              if (translating) cancelActiveTranslation();
+              else translateCurrentPage(allTranslated);
+            }}
           >
-            {translating ? t('pdfTranslating') : t('pdfTranslatePage')}
+            {translating ? t('pdfTranslating') : allTranslated ? t('xTweetRetranslate') : t('pdfTranslatePage')}
           </button>
 
-          {paragraphs.some((p) => p.trans) && (
+          {hasAnyTrans && (
             <button
               type="button"
               class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium hover:border-indigo-400 cursor-pointer"
@@ -354,7 +575,14 @@ export function PdfViewerApp() {
               <h2 class="text-sm font-bold text-slate-800">
                 {t('pdfPageHeading', { page: pageNum, n: paragraphs.length })}
               </h2>
-              <span class="text-xs text-slate-400">{t('pdfStreamTag')}</span>
+              <div class="flex items-center gap-2 text-xs text-slate-400">
+                {allCached && (
+                  <span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-600 font-semibold text-[11px]">
+                    {t('xCachedTag')}
+                  </span>
+                )}
+                <span>{engineLabel || t('pdfStreamTag')}</span>
+              </div>
             </div>
 
             {paragraphs.length === 0 ? (
@@ -364,7 +592,7 @@ export function PdfViewerApp() {
                 <div key={p.id} class="rounded-xl border border-slate-200/80 p-4 space-y-2.5">
                   <div class="text-xs leading-relaxed text-slate-500">{p.orig}</div>
                   {p.trans ? (
-                    <div class="text-sm leading-7 text-slate-900 bg-indigo-50/50 rounded-lg px-3 py-2 border-l-3 border-indigo-500">
+                    <div class="text-sm leading-7 text-slate-900 bg-indigo-50/50 rounded-lg px-3 py-2 border-l-3 border-indigo-500 whitespace-pre-wrap">
                       {p.trans}
                     </div>
                   ) : p.loading ? (

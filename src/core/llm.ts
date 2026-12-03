@@ -517,7 +517,7 @@ export async function streamBatchTranslate(
         extra,
         maxTokens: 6000,
         useCache: allowOptional,
-        fast: domain !== 'pdf',
+        fast: true,
       });
       parser.end();
     } catch (err) {

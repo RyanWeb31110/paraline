@@ -32,6 +32,16 @@ function openDb(): Promise<IDBDatabase | null> {
   if (typeof indexedDB === 'undefined') return Promise.resolve(null);
   if (dbPromise) return dbPromise;
   dbPromise = new Promise((resolve) => {
+    let settled = false;
+    const finish = (db: IDBDatabase | null, retryLater = false) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (retryLater) dbPromise = null;
+      resolve(db);
+    };
+    // Safety timeout: IndexedDB must NEVER deadlock translation requests
+    const timer = setTimeout(() => finish(null, true), 2000);
     try {
       const req = indexedDB.open(DB_NAME, DB_VERSION);
       req.onupgradeneeded = () => {
@@ -49,10 +59,18 @@ function openDb(): Promise<IDBDatabase | null> {
           db.createObjectStore(META_STORE, { keyPath: 'k' });
         }
       };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onversionchange = () => {
+          db.close();
+          dbPromise = null;
+        };
+        finish(db, false);
+      };
+      req.onblocked = () => finish(null, true);
+      req.onerror = () => finish(null, true);
     } catch {
-      resolve(null);
+      finish(null, true);
     }
   });
   return dbPromise;
