@@ -282,7 +282,7 @@ chrome.runtime.onConnect.addListener((port) => {
             },
           });
         } catch (err) {
-          if (ac.signal.aborted || (err as Error)?.name === 'AbortError') {
+          if (ac.signal.aborted) {
             controllers.delete(req);
             return;
           }
@@ -398,7 +398,7 @@ chrome.runtime.onConnect.addListener((port) => {
           post({ type: 'done', profileLabel: profile.label, model: profile.model });
         }
       } catch (err) {
-        if (ac.signal.aborted || (err as Error)?.name === 'AbortError') return;
+        if (ac.signal.aborted) return;
         post({ type: 'error', error: `${profile.label}：${formatErr(err)}` });
       } finally {
         controllers.delete(req);

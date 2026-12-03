@@ -8,19 +8,23 @@ export interface HoverOriginalInfo {
   rect: { top: number; left: number; bottom: number; width: number };
 }
 
+const ICON_GLYPH_RE = /^[↗→←↑↓▾▴›‹⌄⌃•·\s]+$/;
+
 function isIgnorableWrapperChild(node: ChildNode): boolean {
   if (node.nodeType === Node.TEXT_NODE) {
-    return !(node.nodeValue || '').trim();
+    const val = (node.nodeValue || '').trim();
+    return !val || ICON_GLYPH_RE.test(val);
   }
   if (node.nodeType === Node.COMMENT_NODE) return true;
   if (node.nodeType !== Node.ELEMENT_NODE) return false;
   const el = node as HTMLElement;
   if (el.tagName === 'SVG' || el.tagName === 'IMG' || el.tagName === 'I') return true;
   if (isVisuallyHidden(el)) return true;
-  // A wrapper span/div containing only an SVG/img and no visible text
-  if ((el.tagName === 'SPAN' || el.tagName === 'DIV') && el.querySelector('svg, img')) {
+  // A wrapper span/div containing only an SVG/img or arrow glyph and no visible words
+  if (el.tagName === 'SPAN' || el.tagName === 'DIV') {
     const txt = (el.innerText || el.textContent || '').trim();
-    if (!txt) return true;
+    if (!txt && el.querySelector('svg, img')) return true;
+    if (txt && ICON_GLYPH_RE.test(txt)) return true;
   }
   return false;
 }
@@ -220,6 +224,7 @@ export class WebPageTranslator {
   private reqSeq = 1;
   private nodesById = new Map<number, ManagedNode>();
   private nodeByEl = new WeakMap<HTMLElement, ManagedNode>();
+  private pendingByReq = new Map<number, number[]>();
   private queuedIds: number[] = [];
   private flushTimer: number | null = null;
 
@@ -229,6 +234,7 @@ export class WebPageTranslator {
 
   private onStateChange?: (active: boolean) => void;
   private onHoverOriginal?: (info: HoverOriginalInfo | null) => void;
+  private onError?: (msg: string) => void;
 
   private boundMouseOver: (e: MouseEvent) => void;
   private boundMouseOut: (e: MouseEvent) => void;
@@ -239,12 +245,14 @@ export class WebPageTranslator {
     callbacks: {
       onStateChange?: (active: boolean) => void;
       onHoverOriginal?: (info: HoverOriginalInfo | null) => void;
+      onError?: (msg: string) => void;
     } = {},
   ) {
     this.settings = settings;
     this.prefs = prefs;
     this.onStateChange = callbacks.onStateChange;
     this.onHoverOriginal = callbacks.onHoverOriginal;
+    this.onError = callbacks.onError;
     this.boundMouseOver = this.handleMouseOver.bind(this);
     this.boundMouseOut = this.handleMouseOut.bind(this);
   }
@@ -366,6 +374,7 @@ export class WebPageTranslator {
     } catch {}
     this.port = null;
     this.queuedIds = [];
+    this.pendingByReq.clear();
 
     for (const node of this.nodesById.values()) {
       node.transEl.remove();
@@ -545,6 +554,30 @@ export class WebPageTranslator {
     }
   }
 
+  private cleanupUnfinishedIds(ids: number[]) {
+    for (const id of ids) {
+      const node = this.nodesById.get(id);
+      if (!node || node.el.dataset.paralineState === 'done') continue;
+      node.transEl.classList.remove('paraline-loading');
+      if (node.transEl.textContent?.trim()) {
+        node.el.dataset.paralineState = 'done';
+      } else {
+        node.transEl.remove();
+        if (node.origWrap.parentElement === node.el) {
+          while (node.origWrap.firstChild) {
+            node.el.insertBefore(node.origWrap.firstChild, node.origWrap);
+          }
+          node.origWrap.remove();
+        }
+        delete node.el.dataset.paralineState;
+        delete node.el.dataset.paralineId;
+        delete node.el.dataset.paralineKind;
+        this.nodeByEl.delete(node.el);
+        this.nodesById.delete(id);
+      }
+    }
+  }
+
   private getPort(): chrome.runtime.Port {
     if (this.port) return this.port;
     const port = chrome.runtime.connect({ name: 'paraline-batch' });
@@ -557,12 +590,33 @@ export class WebPageTranslator {
           node.transEl.classList.remove('paraline-loading');
           node.el.dataset.paralineState = 'done';
         }
-      } else if (msg.type === 'done' && msg.error) {
-        console.warn('[Paraline Web]', msg.error);
+      } else if (msg.type === 'done') {
+        const reqId = Number(msg.req || 0);
+        const ids = this.pendingByReq.get(reqId);
+        if (ids) {
+          this.pendingByReq.delete(reqId);
+          this.cleanupUnfinishedIds(ids);
+        }
+        if (msg.error) {
+          console.warn('[Paraline Web]', msg.error);
+          this.onError?.(String(msg.error));
+        }
       }
     });
     port.onDisconnect.addListener(() => {
       this.port = null;
+      if (this.pendingByReq.size > 0) {
+        const remaining: number[] = [];
+        for (const ids of this.pendingByReq.values()) remaining.push(...ids);
+        this.pendingByReq.clear();
+        this.cleanupUnfinishedIds(remaining);
+        if (this.active) {
+          const lastErr = chrome.runtime.lastError?.message || '';
+          this.onError?.(
+            /invalidated/i.test(lastErr) ? '__CONTEXT_INVALIDATED__' : lastErr || 'Background connection closed',
+          );
+        }
+      }
     });
     this.port = port;
     return port;
@@ -579,6 +633,8 @@ export class WebPageTranslator {
     const dispatch = () => {
       if (!batch.length) return;
       const req = this.reqSeq++;
+      const batchIds = batch.map((b) => b.id);
+      this.pendingByReq.set(req, batchIds);
       try {
         this.getPort().postMessage({
           type: 'batch',
@@ -587,8 +643,17 @@ export class WebPageTranslator {
           targetLang: this.settings.targetLang,
           items: batch,
         });
-      } catch {
+      } catch (err) {
         this.port = null;
+        this.pendingByReq.delete(req);
+        this.cleanupUnfinishedIds(batchIds);
+        const msg = String((err as Error)?.message || err || '');
+        if (/invalidated/i.test(msg)) {
+          this.stop();
+          this.onError?.('__CONTEXT_INVALIDATED__');
+        } else {
+          this.onError?.(msg || 'Failed to connect to Paraline background');
+        }
       }
       batch = [];
       chars = 0;

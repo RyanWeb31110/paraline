@@ -19,7 +19,20 @@ declare global {
   let settings: AppSettings = await loadSettings();
   let composeOpenSignal = 0;
   let hoverOriginal: HoverOriginalInfo | null = null;
+  let errorNotice = '';
+  let errorNoticeTimer: number | null = null;
   const host = location.hostname.toLowerCase();
+
+  const showErrorNotice = (msg: string) => {
+    errorNotice = msg;
+    if (errorNoticeTimer) clearTimeout(errorNoticeTimer);
+    errorNoticeTimer = window.setTimeout(() => {
+      errorNotice = '';
+      errorNoticeTimer = null;
+      rerender();
+    }, 6500);
+    rerender();
+  };
 
   const resolvePrefs = (s: AppSettings): WebEffectivePrefs => {
     const sp = host ? s.web.sitePrefs?.[host] : undefined;
@@ -102,6 +115,13 @@ declare global {
           toggleShortcutLabel={formatShortcut(settings.shortcuts.toggleWeb)}
           composeShortcutLabel={formatShortcut(settings.shortcuts.openCompose)}
           hoverOriginal={hoverOriginal}
+          errorNotice={errorNotice}
+          onDismissErrorNotice={() => {
+            errorNotice = '';
+            if (errorNoticeTimer) clearTimeout(errorNoticeTimer);
+            errorNoticeTimer = null;
+            rerender();
+          }}
           onDismissHoverOriginal={() => {
             hoverOriginal = null;
             rerender();
@@ -143,6 +163,7 @@ declare global {
       hoverOriginal = info;
       rerender();
     },
+    onError: (msg) => showErrorNotice(msg),
   });
   rerender();
 

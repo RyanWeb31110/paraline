@@ -18,6 +18,8 @@ interface FloatingWidgetProps {
   toggleShortcutLabel: string;
   composeShortcutLabel: string;
   hoverOriginal: HoverOriginalInfo | null;
+  errorNotice: string;
+  onDismissErrorNotice: () => void;
   onDismissHoverOriginal: () => void;
   onChangeFabPos: (next: FabPosition) => void;
   onToggleTranslate: () => void;
@@ -70,6 +72,8 @@ export function FloatingWidget({
   toggleShortcutLabel,
   composeShortcutLabel,
   hoverOriginal,
+  errorNotice,
+  onDismissErrorNotice,
   onDismissHoverOriginal,
   onChangeFabPos,
   onToggleTranslate,
@@ -450,6 +454,17 @@ export function FloatingWidget({
           </button>
         </div>
       )}
+
+      {errorNotice && (
+        <div class="pl-toast" role="alert">
+          <span>
+            {errorNotice === '__CONTEXT_INVALIDATED__' ? t('toastContextInvalidated') : errorNotice}
+          </span>
+          <button type="button" class="pl-toast-close" onClick={onDismissErrorNotice} aria-label={t('close')}>
+            ×
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -798,5 +813,37 @@ export const FLOATING_WIDGET_CSS = `
     padding: 10px 12px;
     font-size: 12.5px;
     color: #dc2626;
+  }
+  .pl-toast {
+    position: fixed;
+    left: 50%;
+    bottom: 24px;
+    transform: translateX(-50%);
+    z-index: 2147483645;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    max-width: min(460px, calc(100vw - 32px));
+    padding: 10px 14px;
+    border-radius: 12px;
+    background: rgba(15, 23, 42, 0.94);
+    color: #f8fafc;
+    font-size: 12.5px;
+    line-height: 1.45;
+    box-shadow: 0 12px 32px rgba(15, 23, 42, 0.28);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    backdrop-filter: blur(10px);
+  }
+  .pl-toast-close {
+    border: none;
+    background: transparent;
+    color: #94a3b8;
+    cursor: pointer;
+    font-size: 16px;
+    line-height: 1;
+    padding: 0 2px;
+  }
+  .pl-toast-close:hover {
+    color: #ffffff;
   }
 `;

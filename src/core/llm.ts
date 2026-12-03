@@ -38,10 +38,12 @@ interface CallOptions {
   stream?: boolean;
   signal?: AbortSignal;
   onText?: (chunk: string) => void;
+  onActivity?: () => void;
   extra?: Record<string, unknown>;
   maxTokens?: number;
   temperature?: number;
   useCache?: boolean;
+  fast?: boolean;
 }
 
 // ---------------- Anthropic Native REST & SSE ----------------
@@ -151,7 +153,7 @@ export async function geminiCall(
   user: string,
   opts: CallOptions = {},
 ): Promise<string> {
-  const { stream = false, signal, onText, maxTokens = 4096, temperature } = opts;
+  const { stream = false, signal, onText, onActivity, maxTokens = 4096, temperature, useCache = true, fast = false } = opts;
   const url = normalizeGeminiGenerateUrl(cfg.base || PROVIDERS.gemini.base, cfg.model, stream);
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (cfg.apiKey) headers['x-goog-api-key'] = cfg.apiKey;
@@ -160,6 +162,11 @@ export async function geminiCall(
     maxOutputTokens: maxTokens,
   };
   if (typeof temperature === 'number') generationConfig.temperature = temperature;
+  // Disable thinking on Gemini 2.5 Flash for fast web/subtitle translation to avoid 10-20s thought latency;
+  // if a relay/model rejects thinkingConfig with 400, withParamFallback retries with useCache=false.
+  if (fast && useCache && /gemini-2\.5-flash/i.test(cfg.model)) {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
 
   const body: Record<string, unknown> = {
     systemInstruction: { parts: [{ text: system }] },
@@ -201,6 +208,7 @@ export async function geminiCall(
         continue;
       }
       if (j.error?.message) throw new Error(j.error.message);
+      onActivity?.();
       const chunk = extractGeminiText(j);
       if (chunk) {
         full += chunk;
@@ -461,7 +469,7 @@ export async function streamBatchTranslate(
     onPartial,
     onItem,
     signal: externalSignal,
-    firstTokenMs = 12000,
+    firstTokenMs = 20000,
   }: {
     targetLang: TargetLang;
     domain: TranslationDomain;
@@ -487,8 +495,12 @@ export async function streamBatchTranslate(
       externalSignal.addEventListener('abort', onExtAbort, { once: true });
     }
     let got = false;
+    let timedOut = false;
     const timer = setTimeout(() => {
-      if (!got) ac.abort();
+      if (!got) {
+        timedOut = true;
+        ac.abort();
+      }
     }, limitMs);
     const onText = (chunk: string) => {
       got = true;
@@ -499,18 +511,27 @@ export async function streamBatchTranslate(
         stream: true,
         signal: ac.signal,
         onText,
+        onActivity: () => {
+          got = true;
+        },
         extra,
         maxTokens: 6000,
         useCache: allowOptional,
+        fast: domain !== 'pdf',
       });
       parser.end();
+    } catch (err) {
+      if (timedOut && !externalSignal?.aborted) {
+        throw new Error(`Model response timed out (${Math.round(limitMs / 1000)}s)`);
+      }
+      throw err;
     } finally {
       clearTimeout(timer);
       externalSignal?.removeEventListener('abort', onExtAbort);
     }
   };
 
-  await withParamFallback(runAttempt, fastExtra, firstTokenMs, 30000, {
+  await withParamFallback(runAttempt, fastExtra, firstTokenMs, 35000, {
     externalSignal,
     retryOnBadRequest: true,
   });
@@ -563,8 +584,12 @@ export async function streamComposeVariants(
       externalSignal.addEventListener('abort', onExtAbort, { once: true });
     }
     let got = false;
+    let timedOut = false;
     const timer = setTimeout(() => {
-      if (!got) ac.abort();
+      if (!got) {
+        timedOut = true;
+        ac.abort();
+      }
     }, limitMs);
     const onText = (chunk: string) => {
       got = true;
@@ -576,12 +601,20 @@ export async function streamComposeVariants(
         stream: true,
         signal: ac.signal,
         onText,
+        onActivity: () => {
+          got = true;
+        },
         extra,
         maxTokens: 3200,
         temperature,
         useCache: allowTemp,
       });
       parser.end();
+    } catch (err) {
+      if (timedOut && !externalSignal?.aborted) {
+        throw new Error(`Model response timed out (${Math.round(limitMs / 1000)}s)`);
+      }
+      throw err;
     } finally {
       clearTimeout(timer);
       externalSignal?.removeEventListener('abort', onExtAbort);
