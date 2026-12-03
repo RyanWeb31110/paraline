@@ -204,7 +204,10 @@ export class WebPageTranslator {
   private nodesById = new Map<number, ManagedNode>();
   private nodeByEl = new WeakMap<HTMLElement, ManagedNode>();
   private pendingByReq = new Map<number, number[]>();
-  private queuedIds: number[] = [];
+  private visibleIds = new Set<number>();
+  private urgentIds = new Set<number>();
+  private preloadBottom = 700;
+  private initialBurst = true;
   private flushTimer: number | null = null;
 
   private hoverShowTimer: number | null = null;
@@ -352,8 +355,10 @@ export class WebPageTranslator {
       this.port?.disconnect();
     } catch {}
     this.port = null;
-    this.queuedIds = [];
+    this.visibleIds.clear();
+    this.urgentIds.clear();
     this.pendingByReq.clear();
+    this.initialBurst = true;
 
     for (const node of this.nodesById.values()) {
       node.transEl.remove();
@@ -373,19 +378,34 @@ export class WebPageTranslator {
 
   private setupObservers() {
     if (!this.io) {
+      this.preloadBottom = Math.round(Math.min(950, Math.max(550, window.innerHeight * 0.85)));
+      this.initialBurst = true;
+      // Asymmetric 1-screen downward preload: 120px above viewport, ~0.85x viewport height below
       this.io = new IntersectionObserver(
         (entries) => {
+          let added = false;
           for (const entry of entries) {
-            if (!entry.isIntersecting) continue;
             const el = entry.target as HTMLElement;
-            this.io?.unobserve(el);
             const id = Number(el.dataset.paralineId || 0);
-            if (id && this.nodesById.has(id)) {
-              this.enqueue(id);
+            const node = id ? this.nodesById.get(id) : undefined;
+            if (!node || el.dataset.paralineState !== 'pending') {
+              this.io?.unobserve(el);
+              if (id) this.visibleIds.delete(id);
+              continue;
+            }
+            if (entry.isIntersecting) {
+              this.visibleIds.add(id);
+              added = true;
+            } else {
+              // Drop blocks the user rapidly scrolled past before debounce settled -> saves tokens
+              this.visibleIds.delete(id);
             }
           }
+          if (added) {
+            this.scheduleFlush(this.initialBurst ? 60 : 220);
+          }
         },
-        { rootMargin: '260px 0px' },
+        { rootMargin: `120px 0px ${this.preloadBottom}px 0px` },
       );
     }
     if (!this.mo) {
@@ -512,25 +532,21 @@ export class WebPageTranslator {
     }
   }
 
+  private scheduleFlush(delayMs: number) {
+    if (!this.active) return;
+    if (this.flushTimer) clearTimeout(this.flushTimer);
+    this.flushTimer = window.setTimeout(() => {
+      this.flushTimer = null;
+      this.initialBurst = false;
+      this.flushBatches();
+    }, delayMs);
+  }
+
   private enqueue(id: number) {
     const node = this.nodesById.get(id);
     if (!node || node.el.dataset.paralineState !== 'pending') return;
-    node.el.dataset.paralineState = 'queued';
-    if (!node.transEl.isConnected) {
-      // Insert translation immediately after .paraline-orig so trailing icons (↗) stay at the right end!
-      if (node.origWrap.parentElement === node.el) {
-        node.origWrap.insertAdjacentElement('afterend', node.transEl);
-      } else {
-        node.el.appendChild(node.transEl);
-      }
-    }
-    this.queuedIds.push(id);
-    if (!this.flushTimer) {
-      this.flushTimer = window.setTimeout(() => {
-        this.flushTimer = null;
-        this.flushBatches();
-      }, 100);
-    }
+    this.urgentIds.add(id);
+    this.scheduleFlush(40);
   }
 
   private cleanupUnfinishedIds(ids: number[]) {
@@ -580,6 +596,10 @@ export class WebPageTranslator {
           console.warn('[Paraline Web]', msg.error);
           this.onError?.(String(msg.error));
         }
+        // Concurrency slot freed -> dispatch next visible/preloaded batch if any
+        if (this.active && (this.visibleIds.size > 0 || this.urgentIds.size > 0)) {
+          this.scheduleFlush(80);
+        }
       }
     });
     port.onDisconnect.addListener(() => {
@@ -602,15 +622,75 @@ export class WebPageTranslator {
   }
 
   private flushBatches() {
-    if (!this.active || this.queuedIds.length === 0) return;
+    if (!this.active) return;
+    const MAX_CONCURRENT = 2;
+    if (this.pendingByReq.size >= MAX_CONCURRENT) return;
+
+    const candidates: Array<{ node: ManagedNode; dist: number }> = [];
+    const seen = new Set<number>();
+
+    // 1. Urgent hover-to-translate nodes always go first
+    for (const id of [...this.urgentIds]) {
+      this.urgentIds.delete(id);
+      const node = this.nodesById.get(id);
+      if (!node || !node.el.isConnected || node.el.dataset.paralineState !== 'pending') continue;
+      seen.add(id);
+      candidates.push({ node, dist: -1000 });
+    }
+
+    // 2. Viewport + 1-screen downward preload nodes (drop any that left window during rapid scroll)
+    for (const id of [...this.visibleIds]) {
+      if (seen.has(id)) {
+        this.visibleIds.delete(id);
+        continue;
+      }
+      const node = this.nodesById.get(id);
+      if (!node || !node.el.isConnected || node.el.dataset.paralineState !== 'pending') {
+        this.visibleIds.delete(id);
+        continue;
+      }
+      const r = node.el.getBoundingClientRect();
+      if (r.bottom < -120 || r.top > window.innerHeight + this.preloadBottom) {
+        this.visibleIds.delete(id);
+        continue;
+      }
+      const dist = r.top >= 0 ? r.top : Math.abs(r.bottom) + 200;
+      candidates.push({ node, dist });
+    }
+
+    if (candidates.length === 0) return;
+    candidates.sort((a, b) => a.dist - b.dist);
+
     const MAX_CHARS = 1800;
-    const MAX_ITEMS = 14;
+    const MAX_ITEMS = 12;
+    const slots = MAX_CONCURRENT - this.pendingByReq.size;
+    let idx = 0;
 
-    let batch: Array<{ id: number; text: string }> = [];
-    let chars = 0;
+    for (let s = 0; s < slots && idx < candidates.length; s++) {
+      const batch: Array<{ id: number; text: string }> = [];
+      let chars = 0;
 
-    const dispatch = () => {
-      if (!batch.length) return;
+      while (idx < candidates.length) {
+        const node = candidates[idx].node;
+        if (batch.length >= MAX_ITEMS || (batch.length > 0 && chars + node.text.length > MAX_CHARS)) {
+          break;
+        }
+        idx++;
+        this.visibleIds.delete(node.id);
+        this.io?.unobserve(node.el);
+        node.el.dataset.paralineState = 'queued';
+        if (!node.transEl.isConnected) {
+          if (node.origWrap.parentElement === node.el) {
+            node.origWrap.insertAdjacentElement('afterend', node.transEl);
+          } else {
+            node.el.appendChild(node.transEl);
+          }
+        }
+        batch.push({ id: node.id, text: node.text });
+        chars += node.text.length;
+      }
+
+      if (!batch.length) break;
       const req = this.reqSeq++;
       const batchIds = batch.map((b) => b.id);
       this.pendingByReq.set(req, batchIds);
@@ -633,21 +713,8 @@ export class WebPageTranslator {
         } else {
           this.onError?.(msg || 'Failed to connect to Paraline background');
         }
+        break;
       }
-      batch = [];
-      chars = 0;
-    };
-
-    while (this.queuedIds.length > 0) {
-      const id = this.queuedIds.shift()!;
-      const node = this.nodesById.get(id);
-      if (!node || !node.el.isConnected) continue;
-      if (batch.length >= MAX_ITEMS || (batch.length > 0 && chars + node.text.length > MAX_CHARS)) {
-        dispatch();
-      }
-      batch.push({ id: node.id, text: node.text });
-      chars += node.text.length;
     }
-    dispatch();
   }
 }

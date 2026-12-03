@@ -376,6 +376,7 @@ interface ArticleBarProps {
   uiLang: UiLang;
   theme: XTheme;
   active: boolean;
+  paused: boolean;
   hideOrig: boolean;
   loading: boolean;
   doneCount: number;
@@ -383,6 +384,7 @@ interface ArticleBarProps {
   engine: string;
   error: string;
   onStart: () => void;
+  onTogglePause: () => void;
   onToggleHideOrig: () => void;
   onRetranslate: () => void;
   onRestore: () => void;
@@ -392,6 +394,7 @@ function ArticleTranslateBar({
   uiLang,
   theme,
   active,
+  paused,
   hideOrig,
   loading,
   doneCount,
@@ -399,6 +402,7 @@ function ArticleTranslateBar({
   engine,
   error,
   onStart,
+  onTogglePause,
   onToggleHideOrig,
   onRetranslate,
   onRestore,
@@ -425,20 +429,38 @@ function ArticleTranslateBar({
     );
   }
 
+  const allDone = totalCount > 0 && doneCount >= totalCount;
+  const statusText = paused
+    ? t('xArticlePaused', { done: doneCount, total: totalCount })
+    : loading
+      ? `${t('xArticleTranslating')} (${doneCount}/${totalCount})`
+      : allDone
+        ? t('xArticleAllDone', { done: doneCount, total: totalCount })
+        : t('xArticleScrollMode', { done: doneCount, total: totalCount });
+
   return (
-    <div class="plx-art-bar-wrap" data-theme={theme} onClick={stopNav} onMouseDown={stopNav} onPointerDown={stopNav}>
+    <div class="plx-art-bar-wrap sticky-active" data-theme={theme} onClick={stopNav} onMouseDown={stopNav} onPointerDown={stopNav}>
       <div class="plx-art-bar">
         <div class="plx-art-status">
           <ParalineMiniIcon size={13} />
-          <span class="plx-art-status-label">
-            {loading
-              ? `${t('xArticleTranslating')}${totalCount > 0 ? ` (${doneCount}/${totalCount})` : ''}`
-              : t('xArticleTranslated')}
-          </span>
+          <span class={`plx-art-status-label ${paused ? 'paused' : ''}`}>{statusText}</span>
           {engine && !loading && <span class="plx-tt-engine">· {engine}</span>}
         </div>
 
         <div class="plx-tt-acts">
+          {!allDone && (
+            <button
+              type="button"
+              class={`plx-tt-act ${paused ? 'active' : ''}`}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onTogglePause();
+              }}
+            >
+              {paused ? t('xArticleResumeBtn') : t('xArticlePauseBtn')}
+            </button>
+          )}
           <button
             type="button"
             class={`plx-tt-act ${hideOrig ? 'active' : ''}`}
@@ -487,7 +509,7 @@ interface ArticleBlockNode {
   text: string;
   isHeading: boolean;
   done: boolean;
-  queued: boolean;
+  dispatched: boolean;
 }
 
 interface ArticleState {
@@ -496,14 +518,17 @@ interface ArticleState {
   host: HTMLElement;
   mount: HTMLElement;
   active: boolean;
+  paused: boolean;
   hideOrig: boolean;
+  initialBurst: boolean;
+  preloadBottom: number;
   engine: string;
   error: string;
   skipCache: boolean;
   blocks: Map<number, ArticleBlockNode>;
   blockByEl: WeakMap<HTMLElement, ArticleBlockNode>;
+  visibleIds: Set<number>;
   io: IntersectionObserver | null;
-  queuedIds: number[];
   flushTimer: number | null;
   inFlightReqs: Map<number, number[]>;
 }
@@ -757,9 +782,12 @@ const TWEET_TRANSLATE_CSS = `
     cursor: not-allowed;
   }
 
-  /* X Article top translate bar */
+  /* X Article top translate bar (sticky frosted glass when active) */
   .plx-art-bar-wrap {
     margin: 10px 0 14px;
+  }
+  .plx-art-bar-wrap.sticky-active {
+    margin: 8px 0 12px;
   }
   .plx-art-cta {
     display: inline-flex;
@@ -789,22 +817,36 @@ const TWEET_TRANSLATE_CSS = `
     justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
-    padding: 8px 12px;
+    padding: 7px 12px;
     border-radius: 11px;
     border: 1px solid var(--card-border);
-    background: var(--card-bg);
+    background: rgba(248, 250, 252, 0.90);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
     animation: plx-tt-in 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .plx-art-bar-wrap[data-theme="dim"] .plx-art-bar {
+    background: rgba(21, 32, 43, 0.88);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.32);
+  }
+  .plx-art-bar-wrap[data-theme="dark"] .plx-art-bar {
+    background: rgba(12, 14, 18, 0.88);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
   }
   .plx-art-status {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 600;
     color: var(--text);
   }
   .plx-art-status-label {
     color: var(--accent);
+  }
+  .plx-art-status-label.paused {
+    color: var(--muted);
   }
 `;
 
@@ -963,12 +1005,17 @@ export class XTweetTranslator {
                 if (art.hideOrig) blk.el.style.display = 'none';
               } else {
                 blk.transEl.remove();
-                blk.queued = false;
+                blk.dispatched = false;
+                art.io?.observe(blk.el);
               }
             }
           }
           if (msg.error) art.error = String(msg.error);
           this.renderArticleBar(art);
+          // Immediately dispatch next visible/preloaded batch if concurrency slot freed up
+          if (art.active && !art.paused && art.visibleIds.size > 0) {
+            this.scheduleArticleFlush(art, 80);
+          }
         }
       }
     });
@@ -998,7 +1045,7 @@ export class XTweetTranslator {
             blk.transEl.classList.remove('loading');
             if (!blk.transEl.textContent?.trim()) {
               blk.transEl.remove();
-              blk.queued = false;
+              blk.dispatched = false;
             }
           }
         }
@@ -1254,13 +1301,14 @@ export class XTweetTranslator {
       if (blk.done) doneCount++;
     }
     const totalCount = art.blocks.size;
-    const loading = art.active && (art.inFlightReqs.size > 0 || art.queuedIds.length > 0 || (totalCount > 0 && doneCount === 0 && !art.error));
+    const loading = art.active && !art.paused && art.inFlightReqs.size > 0;
 
     render(
       <ArticleTranslateBar
         uiLang={this.settings.uiLang}
         theme={this.getTheme()}
         active={art.active}
+        paused={art.paused}
         hideOrig={art.hideOrig}
         loading={loading}
         doneCount={doneCount}
@@ -1268,6 +1316,19 @@ export class XTweetTranslator {
         engine={art.engine}
         error={art.error}
         onStart={() => this.startArticleTranslation(art, false)}
+        onTogglePause={() => {
+          art.paused = !art.paused;
+          if (art.paused) {
+            if (art.flushTimer) {
+              clearTimeout(art.flushTimer);
+              art.flushTimer = null;
+            }
+          } else {
+            this.reseedVisibleArticleBlocks(art);
+            this.scheduleArticleFlush(art, 60);
+          }
+          this.renderArticleBar(art);
+        }}
         onToggleHideOrig={() => {
           art.hideOrig = !art.hideOrig;
           for (const blk of art.blocks.values()) {
@@ -1288,6 +1349,20 @@ export class XTweetTranslator {
     );
   }
 
+  private setArticleHostSticky(art: ArticleState, sticky: boolean) {
+    if (sticky) {
+      art.host.style.position = 'sticky';
+      art.host.style.top = '56px';
+      art.host.style.zIndex = '30';
+      art.host.style.display = 'block';
+    } else {
+      art.host.style.position = '';
+      art.host.style.top = '';
+      art.host.style.zIndex = '';
+      art.host.style.display = 'block';
+    }
+  }
+
   private restoreArticle(art: ArticleState) {
     if (art.flushTimer) {
       clearTimeout(art.flushTimer);
@@ -1303,7 +1378,7 @@ export class XTweetTranslator {
       } catch {}
     }
     art.inFlightReqs.clear();
-    art.queuedIds = [];
+    art.visibleIds.clear();
 
     for (const blk of art.blocks.values()) {
       blk.el.style.display = '';
@@ -1312,9 +1387,37 @@ export class XTweetTranslator {
     }
     art.blocks.clear();
     art.active = false;
+    art.paused = false;
     art.hideOrig = false;
     art.error = '';
     art.engine = '';
+    this.setArticleHostSticky(art, false);
+  }
+
+  private isInPreloadWindow(el: HTMLElement, preloadBottom: number): boolean {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) return false;
+    return r.bottom >= -120 && r.top <= window.innerHeight + preloadBottom;
+  }
+
+  private reseedVisibleArticleBlocks(art: ArticleState) {
+    art.visibleIds.clear();
+    for (const blk of art.blocks.values()) {
+      if (blk.done || blk.dispatched || !blk.el.isConnected) continue;
+      if (this.isInPreloadWindow(blk.el, art.preloadBottom)) {
+        art.visibleIds.add(blk.id);
+      }
+    }
+  }
+
+  private scheduleArticleFlush(art: ArticleState, delayMs: number) {
+    if (!art.active || art.paused) return;
+    if (art.flushTimer) clearTimeout(art.flushTimer);
+    art.flushTimer = window.setTimeout(() => {
+      art.flushTimer = null;
+      art.initialBurst = false;
+      this.flushArticleBatches(art);
+    }, delayMs);
   }
 
   private startArticleTranslation(art: ArticleState, skipCache: boolean) {
@@ -1322,25 +1425,43 @@ export class XTweetTranslator {
     this.restoreArticle(art);
     ensureArticlePageStyles();
 
+    const preloadBottom = Math.round(Math.min(950, Math.max(550, window.innerHeight * 0.85)));
     art.active = true;
+    art.paused = false;
     art.hideOrig = keepHideOrig;
+    art.initialBurst = true;
+    art.preloadBottom = preloadBottom;
     art.skipCache = skipCache;
     art.error = '';
+    this.setArticleHostSticky(art, true);
 
     const theme = this.getTheme();
     const collected = this.collectArticleBlocks(art.container, this.settings.targetLang);
 
+    // Asymmetric 1-screen downward preload: 120px above viewport, ~0.85x viewport height below
     art.io = new IntersectionObserver(
       (entries) => {
+        let added = false;
         for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
           const el = entry.target as HTMLElement;
-          art.io?.unobserve(el);
           const blk = art.blockByEl.get(el);
-          if (blk) this.enqueueArticleBlock(art, blk);
+          if (!blk || blk.done || blk.dispatched) {
+            art.io?.unobserve(el);
+            continue;
+          }
+          if (entry.isIntersecting) {
+            art.visibleIds.add(blk.id);
+            added = true;
+          } else {
+            // User rapidly scrolled past before debounce fired -> drop it to save tokens!
+            art.visibleIds.delete(blk.id);
+          }
+        }
+        if (added && !art.paused) {
+          this.scheduleArticleFlush(art, art.initialBurst ? 60 : 220);
         }
       },
-      { rootMargin: '380px 0px' },
+      { rootMargin: `120px 0px ${preloadBottom}px 0px` },
     );
 
     for (const item of collected) {
@@ -1359,7 +1480,7 @@ export class XTweetTranslator {
         text: item.text,
         isHeading: item.isHeading,
         done: false,
-        queued: false,
+        dispatched: false,
       };
       art.blocks.set(id, blk);
       art.blockByEl.set(item.el, blk);
@@ -1369,30 +1490,60 @@ export class XTweetTranslator {
     this.renderArticleBar(art);
   }
 
-  private enqueueArticleBlock(art: ArticleState, blk: ArticleBlockNode) {
-    if (!art.active || blk.queued || blk.done) return;
-    blk.queued = true;
-    if (!blk.transEl.isConnected) {
-      blk.el.insertAdjacentElement('afterend', blk.transEl);
-    }
-    art.queuedIds.push(blk.id);
-    if (!art.flushTimer) {
-      art.flushTimer = window.setTimeout(() => {
-        art.flushTimer = null;
-        this.flushArticleBatches(art);
-      }, 90);
-    }
-  }
-
   private flushArticleBatches(art: ArticleState) {
-    if (!art.active || art.queuedIds.length === 0) return;
+    if (!art.active || art.paused) return;
+    const MAX_CONCURRENT = 2;
+    if (art.inFlightReqs.size >= MAX_CONCURRENT) return;
+
+    // Filter to blocks STILL inside [top - 120px, bottom + 1 screen] and sort nearest-to-viewport first
+    const candidates: Array<{ blk: ArticleBlockNode; dist: number }> = [];
+    for (const id of [...art.visibleIds]) {
+      const blk = art.blocks.get(id);
+      if (!blk || blk.done || blk.dispatched || !blk.el.isConnected) {
+        art.visibleIds.delete(id);
+        continue;
+      }
+      const r = blk.el.getBoundingClientRect();
+      if (r.bottom < -120 || r.top > window.innerHeight + art.preloadBottom) {
+        art.visibleIds.delete(id);
+        continue;
+      }
+      // On-screen items get priority (0..vh), next-screen preload comes right after
+      const dist = r.top >= 0 ? r.top : Math.abs(r.bottom) + 200;
+      candidates.push({ blk, dist });
+    }
+    if (candidates.length === 0) return;
+
+    candidates.sort((a, b) => a.dist - b.dist);
+
     const MAX_ITEMS = 8;
     const MAX_CHARS = 1600;
-    let batch: Array<{ id: number; text: string }> = [];
-    let chars = 0;
+    const slots = MAX_CONCURRENT - art.inFlightReqs.size;
 
-    const dispatch = () => {
-      if (!batch.length) return;
+    let idx = 0;
+    for (let s = 0; s < slots && idx < candidates.length; s++) {
+      const batch: Array<{ id: number; text: string }> = [];
+      const batchBlocks: ArticleBlockNode[] = [];
+      let chars = 0;
+
+      while (idx < candidates.length) {
+        const blk = candidates[idx].blk;
+        if (batch.length >= MAX_ITEMS || (batch.length > 0 && chars + blk.text.length > MAX_CHARS)) {
+          break;
+        }
+        idx++;
+        blk.dispatched = true;
+        art.visibleIds.delete(blk.id);
+        art.io?.unobserve(blk.el);
+        if (!blk.transEl.isConnected) {
+          blk.el.insertAdjacentElement('afterend', blk.transEl);
+        }
+        batch.push({ id: blk.id, text: blk.text });
+        batchBlocks.push(blk);
+        chars += blk.text.length;
+      }
+
+      if (!batch.length) break;
       const req = this.reqSeq++;
       const ids = batch.map((b) => b.id);
       art.inFlightReqs.set(req, ids);
@@ -1413,29 +1564,15 @@ export class XTweetTranslator {
         const msg = String((err as Error)?.message || err || '');
         const t = createTranslator(this.settings.uiLang);
         art.error = /invalidated/i.test(msg) ? t('toastContextInvalidated') : msg || t('toastDisconnected');
-        for (const id of ids) {
-          const blk = art.blocks.get(id);
-          if (blk && !blk.done) {
+        for (const blk of batchBlocks) {
+          if (!blk.done) {
             blk.transEl.remove();
-            blk.queued = false;
+            blk.dispatched = false;
+            art.io?.observe(blk.el);
           }
         }
       }
-      batch = [];
-      chars = 0;
-    };
-
-    while (art.queuedIds.length > 0) {
-      const id = art.queuedIds.shift()!;
-      const blk = art.blocks.get(id);
-      if (!blk || !blk.el.isConnected) continue;
-      if (batch.length >= MAX_ITEMS || (batch.length > 0 && chars + blk.text.length > MAX_CHARS)) {
-        dispatch();
-      }
-      batch.push({ id: blk.id, text: blk.text });
-      chars += blk.text.length;
     }
-    dispatch();
     this.renderArticleBar(art);
   }
 
@@ -1483,7 +1620,7 @@ export class XTweetTranslator {
               text: item.text,
               isHeading: item.isHeading,
               done: false,
-              queued: false,
+              dispatched: false,
             };
             existingArt.blocks.set(id, blk);
             existingArt.blockByEl.set(item.el, blk);
@@ -1527,14 +1664,17 @@ export class XTweetTranslator {
         host,
         mount,
         active: false,
+        paused: false,
         hideOrig: false,
+        initialBurst: true,
+        preloadBottom: 700,
         engine: '',
         error: '',
         skipCache: false,
         blocks: new Map(),
         blockByEl: new WeakMap(),
+        visibleIds: new Set(),
         io: null,
-        queuedIds: [],
         flushTimer: null,
         inFlightReqs: new Map(),
       };
