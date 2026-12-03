@@ -4,6 +4,7 @@ import {
   UI_LANG_OPTIONS,
   createTranslator,
   localizeDirectionName,
+  localizePresetLabel,
   localizeProfileLabel,
   localizeProviderName,
   resolveUiLang,
@@ -558,7 +559,7 @@ export function OptionsApp() {
                 <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-5">
                   <h2 class="text-base font-bold text-slate-900">{t('webHeading')}</h2>
 
-                  <div class="grid grid-cols-3 gap-4">
+                  <div class="grid grid-cols-3 gap-4 items-end">
                     <label class="block space-y-1">
                       <span class="text-xs font-semibold text-slate-700">{t('defaultReadLang')}</span>
                       <select
@@ -815,11 +816,11 @@ export function OptionsApp() {
                 </div>
 
                 {/* Writing Output Language + Tone Note Language */}
-                <div class="grid grid-cols-2 gap-4">
-                  <label class="block space-y-1">
-                    <span class="text-xs font-semibold text-slate-700">{t('defaultComposeLang')}</span>
+                <div class="grid grid-cols-2 gap-4 items-end">
+                  <label class="flex flex-col justify-end gap-1.5">
+                    <span class="text-xs font-semibold text-slate-700 leading-snug">{t('defaultComposeLang')}</span>
                     <select
-                      class="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-slate-50"
+                      class="w-full h-9 text-xs px-3 rounded-lg border border-slate-200 bg-slate-50"
                       value={settings.xComposer.composeTargetLang}
                       onChange={(e) =>
                         void commit({
@@ -839,10 +840,10 @@ export function OptionsApp() {
                     </select>
                   </label>
 
-                  <label class="block space-y-1">
-                    <span class="text-xs font-semibold text-slate-700">{t('noteLangLabel')}</span>
+                  <label class="flex flex-col justify-end gap-1.5">
+                    <span class="text-xs font-semibold text-slate-700 leading-snug">{t('noteLangLabel')}</span>
                     <select
-                      class="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-slate-50"
+                      class="w-full h-9 text-xs px-3 rounded-lg border border-slate-200 bg-slate-50"
                       value={settings.xComposer.noteLang}
                       onChange={(e) =>
                         void commit({
@@ -869,7 +870,9 @@ export function OptionsApp() {
                     const p = COMPOSE_PRESETS[pid];
                     return (
                       <div key={pid} class="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
-                        <div class="text-xs font-bold text-slate-800">{isZhUi ? p.label : p.enLabel}</div>
+                        <div class="text-xs font-bold text-slate-800">
+                          {localizePresetLabel(pid, p.enLabel, settings.uiLang)}
+                        </div>
                         <div class="text-[11px] text-slate-500 mt-1 leading-snug">
                           {p.directions.map((d) => localizeDirectionName(d, settings.uiLang)).join(' · ')}
                         </div>

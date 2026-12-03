@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { COMPOSE_PRESETS, detectPresetForHost } from '@/core/compose-presets';
-import { UI_LANG_OPTIONS, createTranslator, localizeProfileLabel, resolveUiLang } from '@/core/i18n';
+import {
+  UI_LANG_OPTIONS,
+  createTranslator,
+  localizePresetLabel,
+  localizeProfileLabel,
+} from '@/core/i18n';
 import { SUPPORTED_LANGS } from '@/core/languages';
 import { isProfileReady } from '@/core/providers';
 import { formatShortcut } from '@/core/shortcuts';
@@ -69,8 +74,6 @@ export function PopupApp() {
   };
 
   const t = createTranslator(settings.uiLang);
-  const resolvedUi = resolveUiLang(settings.uiLang);
-  const isZhUi = resolvedUi === 'zh-CN' || resolvedUi === 'zh-TW';
   const toggleKey = formatShortcut(settings.shortcuts.toggleWeb);
   const composeKey = formatShortcut(settings.shortcuts.openCompose);
 
@@ -286,7 +289,9 @@ export function PopupApp() {
           <div class="min-w-0">
             <div class="text-xs font-bold text-indigo-950">{t('composeCardTitle')}</div>
             <div class="text-[11px] text-indigo-700/90 mt-0.5 truncate">
-              {t('composeScene', { scene: isZhUi ? detectedPreset.label : detectedPreset.enLabel })}
+              {t('composeScene', {
+                scene: localizePresetLabel(detectedPreset.id, detectedPreset.enLabel, settings.uiLang),
+              })}
             </div>
           </div>
           <select

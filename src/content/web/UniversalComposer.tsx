@@ -4,7 +4,13 @@ import {
   detectPresetForHost,
   extractPageContextForPreset,
 } from '@/core/compose-presets';
-import { createTranslator, localizeDirectionName, localizeProfileLabel, resolveUiLang } from '@/core/i18n';
+import {
+  createTranslator,
+  localizeDirectionName,
+  localizePresetLabel,
+  localizeProfileLabel,
+  resolveUiLang,
+} from '@/core/i18n';
 import { SUPPORTED_LANGS, getLangMeta } from '@/core/languages';
 import { shouldAutoSuggestCompose, xCharCount } from '@/core/parsers';
 import { formatShortcut, isMacOS, matchesShortcut } from '@/core/shortcuts';
@@ -399,7 +405,7 @@ export function UniversalComposer({
                 >
                   {(Object.keys(COMPOSE_PRESETS) as ComposePresetId[]).map((k) => (
                     <option key={k} value={k}>
-                      {isZhUi ? COMPOSE_PRESETS[k].label : COMPOSE_PRESETS[k].enLabel}
+                      {localizePresetLabel(k, COMPOSE_PRESETS[k].enLabel, uiLang)}
                     </option>
                   ))}
                 </select>
