@@ -1,8 +1,115 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { createTranslator, localizeDirectionName, localizeProfileLabel } from '@/core/i18n';
-import { SUPPORTED_LANGS } from '@/core/languages';
+import { SUPPORTED_LANGS, getLangMeta } from '@/core/languages';
 import { xCharCount } from '@/core/parsers';
 import type { ComposeDirection, ComposeVariant, TargetLang, UiLang } from '@/core/types';
+
+interface DropdownOption {
+  value: string;
+  label: string;
+}
+
+function PanelDropdown({
+  value,
+  displayLabel,
+  options,
+  open,
+  onToggle,
+  onClose,
+  onSelect,
+}: {
+  value: string;
+  displayLabel: string;
+  options: DropdownOption[];
+  open: boolean;
+  onToggle: () => void;
+  onClose: () => void;
+  onSelect: (val: string) => void;
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onOutside = (e: Event) => {
+      const path = e.composedPath?.() || [];
+      if (wrapRef.current && path.includes(wrapRef.current)) return;
+      onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('pointerdown', onOutside, true);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('pointerdown', onOutside, true);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [open, onClose]);
+
+  return (
+    <div
+      ref={wrapRef}
+      class="plx-dd"
+      onMouseDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        type="button"
+        class={`plx-prof plx-dd-btn ${open ? 'open' : ''}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title={displayLabel}
+        onMouseDown={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onToggle();
+        }}
+      >
+        <span class="plx-dd-label">{displayLabel}</span>
+        <svg class="plx-dd-caret" viewBox="0 0 12 12" width="11" height="11" fill="none">
+          <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+      {open && (
+        <div class="plx-dd-menu" role="listbox">
+          {options.map((opt) => {
+            const active = opt.value === value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="option"
+                aria-selected={active}
+                class={`plx-dd-item ${active ? 'active' : ''}`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onClose();
+                  if (opt.value !== value) onSelect(opt.value);
+                }}
+              >
+                <span class="plx-dd-item-text">{opt.label}</span>
+                {active && <span class="plx-dd-check">✓</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export interface ProfileSummary {
   id: string;
@@ -63,36 +170,52 @@ export function ComposePanel({
 }: ComposePanelProps) {
   const t = createTranslator(uiLang);
   const [refinement, setRefinement] = useState('');
+  const [openMenu, setOpenMenu] = useState<'lang' | 'profile' | null>(null);
+
+  const langOptions: DropdownOption[] = SUPPORTED_LANGS.map((l) => ({
+    value: l.code,
+    label: `→ ${l.native}`,
+  }));
+  const currentLangLabel = `→ ${getLangMeta(targetLang).native}`;
+
+  const profileOptions: DropdownOption[] = profiles.map((p) => ({
+    value: p.id,
+    label: `${localizeProfileLabel(p, uiLang)}${p.ready ? '' : t('noKeyTag')}`,
+  }));
+  const activeProf = profiles.find((p) => p.id === activeProfileId) || profiles[0];
+  const currentProfLabel = activeProf
+    ? `${localizeProfileLabel(activeProf, uiLang)}${activeProf.ready ? '' : t('noKeyTag')}`
+    : '';
 
   return (
-    <div class="plx-panel" data-theme={theme}>
+    <div
+      class="plx-panel"
+      data-theme={theme}
+      onMouseDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
       <div class="plx-head">
         <div class="plx-title">
           <span class="plx-badge">{t('composeBadge')}</span>
-          <select
-            class="plx-prof"
+          <PanelDropdown
             value={targetLang}
-            onChange={(e) => onChangeTargetLang((e.target as HTMLSelectElement).value as TargetLang)}
-          >
-            {SUPPORTED_LANGS.map((l) => (
-              <option key={l.code} value={l.code}>
-                → {l.native}
-              </option>
-            ))}
-          </select>
+            displayLabel={currentLangLabel}
+            options={langOptions}
+            open={openMenu === 'lang'}
+            onToggle={() => setOpenMenu((m) => (m === 'lang' ? null : 'lang'))}
+            onClose={() => setOpenMenu(null)}
+            onSelect={(val) => onChangeTargetLang(val as TargetLang)}
+          />
           {profiles.length > 0 && (
-            <select
-              class="plx-prof"
+            <PanelDropdown
               value={activeProfileId}
-              onChange={(e) => onChangeProfile((e.target as HTMLSelectElement).value)}
-            >
-              {profiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {localizeProfileLabel(p, uiLang)}
-                  {p.ready ? '' : t('noKeyTag')}
-                </option>
-              ))}
-            </select>
+              displayLabel={currentProfLabel}
+              options={profileOptions}
+              open={openMenu === 'profile'}
+              onToggle={() => setOpenMenu((m) => (m === 'profile' ? null : 'profile'))}
+              onClose={() => setOpenMenu(null)}
+              onSelect={(val) => onChangeProfile(val)}
+            />
           )}
         </div>
 
@@ -247,7 +370,8 @@ export const COMPOSE_PANEL_CSS = `
     color: var(--text);
     box-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
-    overflow: hidden;
+    overflow: visible;
+    position: relative;
   }
   .plx-panel[data-theme="dim"] {
     --bg: #15202b;
@@ -277,12 +401,14 @@ export const COMPOSE_PANEL_CSS = `
     padding: 10px 12px;
     background: var(--bg-sub);
     border-bottom: 1px solid var(--border);
+    border-radius: 13px 13px 0 0;
     flex-wrap: wrap;
   }
   .plx-title {
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-wrap: wrap;
   }
   .plx-badge {
     font-size: 12px;
@@ -292,14 +418,90 @@ export const COMPOSE_PANEL_CSS = `
     background: linear-gradient(135deg, #4f46e5, #06b6d4);
     color: #fff;
   }
+  .plx-dd {
+    position: relative;
+    display: inline-block;
+  }
   .plx-prof {
     font-size: 12px;
-    padding: 3px 8px;
+    padding: 4px 8px;
     border-radius: 8px;
     border: 1px solid var(--border);
     background: var(--bg);
     color: var(--text);
     max-width: 190px;
+  }
+  .plx-dd-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    line-height: 1.3;
+    transition: border-color 0.12s ease;
+  }
+  .plx-dd-btn:hover,
+  .plx-dd-btn.open {
+    border-color: var(--accent);
+  }
+  .plx-dd-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .plx-dd-caret {
+    flex-shrink: 0;
+    opacity: 0.65;
+    transition: transform 0.14s ease;
+  }
+  .plx-dd-btn.open .plx-dd-caret {
+    transform: rotate(180deg);
+  }
+  .plx-dd-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 9999;
+    min-width: 170px;
+    max-width: 270px;
+    max-height: 240px;
+    overflow-y: auto;
+    padding: 4px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.22);
+  }
+  .plx-dd-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text);
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .plx-dd-item:hover {
+    background: var(--bg-hover);
+  }
+  .plx-dd-item.active {
+    background: var(--bg-hover);
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .plx-dd-item-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .plx-dd-check {
+    flex-shrink: 0;
+    font-size: 11px;
   }
   .plx-actions {
     display: flex;
@@ -489,5 +691,6 @@ export const COMPOSE_PANEL_CSS = `
     color: var(--muted);
     background: var(--bg-sub);
     border-top: 1px solid var(--border);
+    border-radius: 0 0 13px 13px;
   }
 `;

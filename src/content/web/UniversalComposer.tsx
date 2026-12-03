@@ -92,6 +92,113 @@ function emptyVariants(): ComposeVariant[] {
   return Array.from({ length: 5 }, () => ({ note: '', text: '', done: false }));
 }
 
+interface UniDropdownOption {
+  value: string;
+  label: string;
+}
+
+function UniDropdown({
+  value,
+  displayLabel,
+  options,
+  open,
+  onToggle,
+  onClose,
+  onSelect,
+}: {
+  value: string;
+  displayLabel: string;
+  options: UniDropdownOption[];
+  open: boolean;
+  onToggle: () => void;
+  onClose: () => void;
+  onSelect: (val: string) => void;
+}) {
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onOutside = (e: Event) => {
+      const path = e.composedPath?.() || [];
+      if (wrapRef.current && path.includes(wrapRef.current)) return;
+      onClose();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('pointerdown', onOutside, true);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('pointerdown', onOutside, true);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [open, onClose]);
+
+  return (
+    <div
+      ref={wrapRef}
+      class="plu-dd"
+      onMouseDown={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <button
+        type="button"
+        class={`plu-select plu-dd-btn ${open ? 'open' : ''}`}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title={displayLabel}
+        onMouseDown={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          onToggle();
+        }}
+      >
+        <span class="plu-dd-label">{displayLabel}</span>
+        <svg class="plu-dd-caret" viewBox="0 0 12 12" width="11" height="11" fill="none">
+          <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+      {open && (
+        <div class="plu-dd-menu" role="listbox">
+          {options.map((opt) => {
+            const active = opt.value === value;
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                role="option"
+                aria-selected={active}
+                class={`plu-dd-item ${active ? 'active' : ''}`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                }}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onClose();
+                  if (opt.value !== value) onSelect(opt.value);
+                }}
+              >
+                <span class="plu-dd-item-text">{opt.label}</span>
+                {active && <span class="plu-dd-check">✓</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function UniversalComposer({
   uiLang,
   enabled,
@@ -123,6 +230,7 @@ export function UniversalComposer({
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
   const [hintRect, setHintRect] = useState<{ top: number; left: number } | null>(null);
+  const [openMenu, setOpenMenu] = useState<'preset' | 'lang' | 'profile' | null>(null);
 
   const activeElRef = useRef<EditableEl | null>(null);
   const portRef = useRef<chrome.runtime.Port | null>(null);
@@ -384,11 +492,18 @@ export function UniversalComposer({
             <div class="plu-head">
               <div class="plu-head-left">
                 <span class="plu-badge">{t('composeBadge')}</span>
-                <select
-                  class="plu-select"
+                <UniDropdown
                   value={presetId}
-                  onChange={(e) => {
-                    const nextPreset = (e.target as HTMLSelectElement).value as ComposePresetId;
+                  displayLabel={localizePresetLabel(presetId, COMPOSE_PRESETS[presetId].enLabel, uiLang)}
+                  options={(Object.keys(COMPOSE_PRESETS) as ComposePresetId[]).map((k) => ({
+                    value: k,
+                    label: localizePresetLabel(k, COMPOSE_PRESETS[k].enLabel, uiLang),
+                  }))}
+                  open={openMenu === 'preset'}
+                  onToggle={() => setOpenMenu((m) => (m === 'preset' ? null : 'preset'))}
+                  onClose={() => setOpenMenu(null)}
+                  onSelect={(val) => {
+                    const nextPreset = val as ComposePresetId;
                     setPresetId(nextPreset);
                     setDirections(COMPOSE_PRESETS[nextPreset].directions);
                     if (draft.trim()) {
@@ -402,19 +517,20 @@ export function UniversalComposer({
                       });
                     }
                   }}
-                >
-                  {(Object.keys(COMPOSE_PRESETS) as ComposePresetId[]).map((k) => (
-                    <option key={k} value={k}>
-                      {localizePresetLabel(k, COMPOSE_PRESETS[k].enLabel, uiLang)}
-                    </option>
-                  ))}
-                </select>
+                />
 
-                <select
-                  class="plu-select"
+                <UniDropdown
                   value={targetLang}
-                  onChange={(e) => {
-                    const nextLang = (e.target as HTMLSelectElement).value as TargetLang;
+                  displayLabel={`→ ${langMeta.native}`}
+                  options={SUPPORTED_LANGS.map((l) => ({
+                    value: l.code,
+                    label: `→ ${l.native}`,
+                  }))}
+                  open={openMenu === 'lang'}
+                  onToggle={() => setOpenMenu((m) => (m === 'lang' ? null : 'lang'))}
+                  onClose={() => setOpenMenu(null)}
+                  onSelect={(val) => {
+                    const nextLang = val as TargetLang;
                     setTargetLang(nextLang);
                     void chrome.runtime.sendMessage({ type: 'setComposeTargetLang', targetLang: nextLang });
                     if (draft.trim()) {
@@ -428,42 +544,41 @@ export function UniversalComposer({
                       });
                     }
                   }}
-                >
-                  {SUPPORTED_LANGS.map((l) => (
-                    <option key={l.code} value={l.code}>
-                      → {l.native}
-                    </option>
-                  ))}
-                </select>
+                />
 
-                {profiles.length > 0 && (
-                  <select
-                    class="plu-select"
-                    value={activeProfileId}
-                    onChange={(e) => {
-                      const nextProf = (e.target as HTMLSelectElement).value;
-                      setActiveProfileId(nextProf);
-                      void chrome.runtime.sendMessage({ type: 'setSceneProfile', scene: 'xCompose', profileId: nextProf });
-                      if (draft.trim()) {
-                        runGenerate({
-                          text: draft,
-                          preset: presetId,
-                          lang: targetLang,
-                          profileId: nextProf,
-                          refineText: refinement.trim(),
-                          regenerate: false,
-                        });
-                      }
-                    }}
-                  >
-                    {profiles.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {localizeProfileLabel(p, uiLang)}
-                        {p.ready ? '' : t('noKeyTag')}
-                      </option>
-                    ))}
-                  </select>
-                )}
+                {profiles.length > 0 && (() => {
+                  const activeProf = profiles.find((p) => p.id === activeProfileId) || profiles[0];
+                  const activeProfLabel = activeProf
+                    ? `${localizeProfileLabel(activeProf, uiLang)}${activeProf.ready ? '' : t('noKeyTag')}`
+                    : '';
+                  return (
+                    <UniDropdown
+                      value={activeProfileId}
+                      displayLabel={activeProfLabel}
+                      options={profiles.map((p) => ({
+                        value: p.id,
+                        label: `${localizeProfileLabel(p, uiLang)}${p.ready ? '' : t('noKeyTag')}`,
+                      }))}
+                      open={openMenu === 'profile'}
+                      onToggle={() => setOpenMenu((m) => (m === 'profile' ? null : 'profile'))}
+                      onClose={() => setOpenMenu(null)}
+                      onSelect={(nextProf) => {
+                        setActiveProfileId(nextProf);
+                        void chrome.runtime.sendMessage({ type: 'setSceneProfile', scene: 'xCompose', profileId: nextProf });
+                        if (draft.trim()) {
+                          runGenerate({
+                            text: draft,
+                            preset: presetId,
+                            lang: targetLang,
+                            profileId: nextProf,
+                            refineText: refinement.trim(),
+                            regenerate: false,
+                          });
+                        }
+                      }}
+                    />
+                  );
+                })()}
               </div>
 
               <div class="plu-head-right">
@@ -727,7 +842,7 @@ export const UNIVERSAL_COMPOSER_CSS = `
     box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
     display: flex;
     flex-direction: column;
-    overflow: hidden;
+    overflow: visible;
   }
   .plu-head {
     display: flex;
@@ -737,6 +852,7 @@ export const UNIVERSAL_COMPOSER_CSS = `
     padding: 10px 14px;
     background: #f8fafc;
     border-bottom: 1px solid #e2e8f0;
+    border-radius: 15px 15px 0 0;
     flex-wrap: wrap;
   }
   .plu-head-left, .plu-head-right {
@@ -753,6 +869,10 @@ export const UNIVERSAL_COMPOSER_CSS = `
     background: linear-gradient(135deg, #4f46e5, #06b6d4);
     color: #ffffff;
   }
+  .plu-dd {
+    position: relative;
+    display: inline-block;
+  }
   .plu-select {
     font-size: 12px;
     padding: 4px 8px;
@@ -760,7 +880,79 @@ export const UNIVERSAL_COMPOSER_CSS = `
     border: 1px solid #cbd5e1;
     background: #ffffff;
     color: #0f172a;
-    max-width: 170px;
+    max-width: 175px;
+  }
+  .plu-dd-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    line-height: 1.3;
+    transition: border-color 0.12s ease;
+  }
+  .plu-dd-btn:hover,
+  .plu-dd-btn.open {
+    border-color: #4f46e5;
+  }
+  .plu-dd-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .plu-dd-caret {
+    flex-shrink: 0;
+    opacity: 0.6;
+    transition: transform 0.14s ease;
+  }
+  .plu-dd-btn.open .plu-dd-caret {
+    transform: rotate(180deg);
+  }
+  .plu-dd-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    z-index: 9999;
+    min-width: 170px;
+    max-width: 270px;
+    max-height: 240px;
+    overflow-y: auto;
+    padding: 4px;
+    border-radius: 10px;
+    border: 1px solid #e2e8f0;
+    background: #ffffff;
+    box-shadow: 0 12px 30px rgba(15, 23, 42, 0.2);
+  }
+  .plu-dd-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 8px;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: #0f172a;
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .plu-dd-item:hover {
+    background: #eef2ff;
+  }
+  .plu-dd-item.active {
+    background: #eef2ff;
+    color: #4f46e5;
+    font-weight: 600;
+  }
+  .plu-dd-item-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .plu-dd-check {
+    flex-shrink: 0;
+    font-size: 11px;
   }
   .plu-btn {
     border: 1px solid #cbd5e1;
@@ -978,5 +1170,6 @@ export const UNIVERSAL_COMPOSER_CSS = `
     color: #64748b;
     background: #f8fafc;
     border-top: 1px solid #e2e8f0;
+    border-radius: 0 0 15px 15px;
   }
 `;
