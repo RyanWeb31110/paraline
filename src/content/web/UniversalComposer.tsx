@@ -4,7 +4,7 @@ import {
   detectPresetForHost,
   extractPageContextForPreset,
 } from '@/core/compose-presets';
-import { createTranslator, resolveUiLang } from '@/core/i18n';
+import { createTranslator, localizeDirectionName, localizeProfileLabel, resolveUiLang } from '@/core/i18n';
 import { SUPPORTED_LANGS, getLangMeta } from '@/core/languages';
 import { shouldAutoSuggestCompose, xCharCount } from '@/core/parsers';
 import { formatShortcut, isMacOS, matchesShortcut } from '@/core/shortcuts';
@@ -167,7 +167,7 @@ export function UniversalComposer({
       }
       if (m.type === 'error') {
         setLoading(false);
-        setError(m.error || '生成失败');
+        setError(m.error || t('toastGenFailed'));
         activeReqRef.current = 0;
       }
     });
@@ -175,7 +175,7 @@ export function UniversalComposer({
       portRef.current = null;
       if (activeReqRef.current) {
         setLoading(false);
-        setError('后台连接中断，请点「换一批」重试');
+        setError(t('toastDisconnected'));
         activeReqRef.current = 0;
       }
     });
@@ -452,7 +452,8 @@ export function UniversalComposer({
                   >
                     {profiles.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.ready ? p.label : `${p.label}${t('noKeyTag')}`}
+                        {localizeProfileLabel(p, uiLang)}
+                        {p.ready ? '' : t('noKeyTag')}
                       </option>
                     ))}
                   </select>
@@ -599,6 +600,7 @@ export function UniversalComposer({
                 const v = variants[i] || { note: '', text: '', done: false };
                 const hasText = Boolean(v.text.trim());
                 const cnt = hasText && presetMeta.showCharLimit ? xCharCount(v.text) : 0;
+                const displayName = localizeDirectionName(d, uiLang);
                 return (
                   <div
                     key={d.id}
@@ -610,20 +612,20 @@ export function UniversalComposer({
                       const target = activeElRef.current;
                       if (target && target.isConnected && writeEditableText(target, v.text)) {
                         setSelectedIdx(i);
-                        flashToast(`已填入方向 ${i + 1}（${d.name}）`);
+                        flashToast(t('toastInserted', { n: i + 1, name: displayName }));
                       } else {
                         navigator.clipboard
                           .writeText(v.text)
-                          .then(() => flashToast(`已复制到剪贴板（${d.name}）`))
-                          .catch(() => flashToast('写入失败，请手动复制'));
+                          .then(() => flashToast(t('toastCopied', { n: i + 1, name: displayName })))
+                          .catch(() => flashToast(t('toastCopyFailed')));
                       }
                     }}
                   >
                     <div class="plu-card-top">
                       <div class="plu-tag">
                         <span class="plu-num">{i + 1}</span>
-                        <span>{d.name}</span>
-                        <span class="plu-en">{d.enName}</span>
+                        <span>{displayName}</span>
+                        {d.enName && d.enName !== displayName && <span class="plu-en">{d.enName}</span>}
                       </div>
                       <div class="plu-meta">
                         {selectedIdx === i && <span class="plu-picked">{t('appliedTag')}</span>}

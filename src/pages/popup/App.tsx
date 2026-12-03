@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { COMPOSE_PRESETS, detectPresetForHost } from '@/core/compose-presets';
-import { UI_LANG_OPTIONS, createTranslator, resolveUiLang } from '@/core/i18n';
+import { UI_LANG_OPTIONS, createTranslator, localizeProfileLabel, resolveUiLang } from '@/core/i18n';
 import { SUPPORTED_LANGS } from '@/core/languages';
 import { isProfileReady } from '@/core/providers';
 import { formatShortcut } from '@/core/shortcuts';
@@ -243,7 +243,7 @@ export function PopupApp() {
         >
           {settings.profiles.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.label}
+              {localizeProfileLabel(p, settings.uiLang)}
               {isProfileReady(p) ? '' : t('noKeyTag')}
             </option>
           ))}

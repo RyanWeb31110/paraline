@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COMPOSE_PRESETS, detectPresetForHost } from '@/core/compose-presets';
-import { createTranslator } from '@/core/i18n';
+import { createTranslator, localizeDirectionName, localizeProfileLabel, localizeProviderName } from '@/core/i18n';
 import { SUPPORTED_LANGS } from '@/core/languages';
 import { streamBatchTranslate, streamComposeVariants } from '@/core/llm';
 import {
@@ -176,6 +176,16 @@ describe('Paraline streaming parsers', () => {
     expect(createTranslator('zh-CN')('translatePage')).toBe('双语翻译当前网页');
     expect(createTranslator('ja')('translatePage')).toBe('このページを二言語翻訳');
     expect(createTranslator('ko')('translatePage')).toBe('현재 페이지 이중언어 번역');
+
+    expect(localizeDirectionName({ id: 'casual', name: '地道口语', enName: 'Native Casual' }, 'en')).toBe('Native Casual');
+    expect(localizeDirectionName({ id: 'casual', name: '地道口语', enName: 'Native Casual' }, 'ja')).toBe('自然な口語');
+    expect(localizeDirectionName({ id: 'casual', name: 'My Custom Style', enName: 'Native Casual' }, 'en')).toBe(
+      'My Custom Style',
+    );
+    expect(localizeProfileLabel({ id: 'default_gemini', label: 'Gemini Flash（阅读推荐）' }, 'en')).toBe(
+      'Gemini Flash (Reading)',
+    );
+    expect(localizeProviderName('custom', '自定义 / Ollama', 'en')).toBe('Custom / Ollama');
   });
 });
 

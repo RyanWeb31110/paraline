@@ -1,6 +1,13 @@
 import { useEffect, useState } from 'preact/hooks';
 import { COMPOSE_PRESETS } from '@/core/compose-presets';
-import { UI_LANG_OPTIONS, createTranslator, resolveUiLang } from '@/core/i18n';
+import {
+  UI_LANG_OPTIONS,
+  createTranslator,
+  localizeDirectionName,
+  localizeProfileLabel,
+  localizeProviderName,
+  resolveUiLang,
+} from '@/core/i18n';
 import { SUPPORTED_LANGS } from '@/core/languages';
 import { DEFAULT_DIRECTIONS } from '@/core/prompts';
 import { PROVIDERS, isProfileReady, normalizeProfile } from '@/core/providers';
@@ -282,7 +289,9 @@ export function OptionsApp() {
                             }`}
                           >
                             <div class="flex items-center justify-between gap-1">
-                              <span class="text-xs font-bold text-slate-800 truncate">{p.label}</span>
+                              <span class="text-xs font-bold text-slate-800 truncate">
+                                {localizeProfileLabel(p, settings.uiLang)}
+                              </span>
                               <span
                                 class={`w-2 h-2 rounded-full shrink-0 ${ready ? 'bg-emerald-500' : 'bg-amber-400'}`}
                               />
@@ -301,7 +310,7 @@ export function OptionsApp() {
                             <span class="text-xs font-semibold text-slate-700">{t('profileName')}</span>
                             <input
                               type="text"
-                              value={editingProfile.label}
+                              value={localizeProfileLabel(editingProfile, settings.uiLang)}
                               class="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white"
                               onInput={(e) =>
                                 updateProfile(editingProfile.id, { label: (e.target as HTMLInputElement).value })
@@ -327,7 +336,7 @@ export function OptionsApp() {
                             >
                               {(Object.keys(PROVIDERS) as ProviderId[]).map((k) => (
                                 <option key={k} value={k}>
-                                  {PROVIDERS[k].name}
+                                  {localizeProviderName(k, PROVIDERS[k].name, settings.uiLang)}
                                 </option>
                               ))}
                             </select>
@@ -465,7 +474,7 @@ export function OptionsApp() {
                           <option value="">{t('followDefault')}</option>
                           {settings.profiles.map((p) => (
                             <option key={p.id} value={p.id}>
-                              {p.label}
+                              {localizeProfileLabel(p, settings.uiLang)}
                             </option>
                           ))}
                         </select>
@@ -862,7 +871,7 @@ export function OptionsApp() {
                       <div key={pid} class="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5">
                         <div class="text-xs font-bold text-slate-800">{isZhUi ? p.label : p.enLabel}</div>
                         <div class="text-[11px] text-slate-500 mt-1 leading-snug">
-                          {p.directions.map((d) => (isZhUi ? d.name : d.enName)).join(' · ')}
+                          {p.directions.map((d) => localizeDirectionName(d, settings.uiLang)).join(' · ')}
                         </div>
                       </div>
                     );
@@ -969,30 +978,38 @@ export function OptionsApp() {
                 {/* X 5 Directions Customizer */}
                 <div class="space-y-3">
                   {settings.xComposer.directions.map((dir, idx) => (
-                    <div key={dir.id} class="rounded-xl border border-slate-200 p-3.5 bg-slate-50/60 space-y-2">
+                    <div key={`${dir.id}_${resolvedUi}`} class="rounded-xl border border-slate-200 p-3.5 bg-slate-50/60 space-y-2">
                       <div class="grid grid-cols-2 gap-2.5">
-                        <input
-                          type="text"
-                          value={dir.name}
-                          class="text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
-                          onBlur={(e) => {
-                            const dirs = settings.xComposer.directions.map((d, i) =>
-                              i === idx ? { ...d, name: (e.target as HTMLInputElement).value } : d,
-                            );
-                            void commit({ ...settings, xComposer: { ...settings.xComposer, directions: dirs } });
-                          }}
-                        />
-                        <input
-                          type="text"
-                          value={dir.enName}
-                          class="text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600"
-                          onBlur={(e) => {
-                            const dirs = settings.xComposer.directions.map((d, i) =>
-                              i === idx ? { ...d, enName: (e.target as HTMLInputElement).value } : d,
-                            );
-                            void commit({ ...settings, xComposer: { ...settings.xComposer, directions: dirs } });
-                          }}
-                        />
+                        <label class="block space-y-1">
+                          <span class="text-[11px] text-slate-400">{t('dirNameLabel')}</span>
+                          <input
+                            type="text"
+                            value={localizeDirectionName(dir, settings.uiLang)}
+                            class="w-full text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white"
+                            onBlur={(e) => {
+                              const nextName = (e.target as HTMLInputElement).value.trim();
+                              if (!nextName || nextName === localizeDirectionName(dir, settings.uiLang)) return;
+                              const dirs = settings.xComposer.directions.map((d, i) =>
+                                i === idx ? { ...d, name: nextName } : d,
+                              );
+                              void commit({ ...settings, xComposer: { ...settings.xComposer, directions: dirs } });
+                            }}
+                          />
+                        </label>
+                        <label class="block space-y-1">
+                          <span class="text-[11px] text-slate-400">{t('dirTagLabel')}</span>
+                          <input
+                            type="text"
+                            value={dir.enName}
+                            class="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600"
+                            onBlur={(e) => {
+                              const dirs = settings.xComposer.directions.map((d, i) =>
+                                i === idx ? { ...d, enName: (e.target as HTMLInputElement).value } : d,
+                              );
+                              void commit({ ...settings, xComposer: { ...settings.xComposer, directions: dirs } });
+                            }}
+                          />
+                        </label>
                       </div>
                       <textarea
                         rows={2}

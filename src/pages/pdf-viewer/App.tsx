@@ -88,7 +88,7 @@ export function PdfViewerApp() {
   }, []);
 
   async function openPdfData(data: Uint8Array | string, name: string) {
-    setStatus('正在解析 PDF…');
+    setStatus(t('pdfParsing'));
     try {
       const task = typeof data === 'string' ? pdfjsLib.getDocument(data) : pdfjsLib.getDocument({ data });
       const doc = await task.promise;
@@ -98,14 +98,14 @@ export function PdfViewerApp() {
       setPageNum(1);
       setStatus('');
     } catch (err) {
-      setStatus(`加载 PDF 失败：${(err as Error).message || err}`);
+      setStatus(t('pdfLoadFailed', { err: (err as Error).message || String(err) }));
     }
   }
 
   async function openFromUrl(rawUrl: string) {
     const clean = rawUrl.trim();
     if (!clean) return;
-    setStatus('正在请求在线 PDF…');
+    setStatus(t('pdfFetching'));
     try {
       const origin = new URL(clean).origin + '/*';
       await chrome.permissions.request({ origins: [origin] }).catch(() => {});
@@ -114,7 +114,7 @@ export function PdfViewerApp() {
       const buf = new Uint8Array(await res.arrayBuffer());
       await openPdfData(buf, clean.split('/').pop() || 'remote.pdf');
     } catch (err) {
-      setStatus(`读取在线 PDF 失败：${(err as Error).message || err}`);
+      setStatus(t('pdfLoadFailed', { err: (err as Error).message || String(err) }));
     }
   }
 
@@ -192,7 +192,7 @@ export function PdfViewerApp() {
 
   function exportMarkdown() {
     const md = paragraphs
-      .map((p) => `${p.orig}\n\n> ${p.trans || '（未翻译）'}`)
+      .map((p) => `${p.orig}\n\n> ${p.trans || t('pdfUntranslated')}`)
       .join('\n\n---\n\n');
     const blob = new Blob([`# ${docName || 'PDF'} - Page ${pageNum}\n\n${md}`], { type: 'text/markdown;charset=utf-8' });
     const a = document.createElement('a');

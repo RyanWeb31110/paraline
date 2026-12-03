@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import { createTranslator } from '@/core/i18n';
+import { createTranslator, localizeDirectionName, localizeProfileLabel } from '@/core/i18n';
 import { SUPPORTED_LANGS } from '@/core/languages';
 import { xCharCount } from '@/core/parsers';
 import type { ComposeDirection, ComposeVariant, TargetLang, UiLang } from '@/core/types';
@@ -88,7 +88,8 @@ export function ComposePanel({
             >
               {profiles.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.ready ? p.label : `${p.label}${t('noKeyTag')}`}
+                  {localizeProfileLabel(p, uiLang)}
+                  {p.ready ? '' : t('noKeyTag')}
                 </option>
               ))}
             </select>
@@ -174,8 +175,10 @@ export function ComposePanel({
               <div class="plx-card-top">
                 <div class="plx-tag">
                   <span class="plx-num">{i + 1}</span>
-                  <span>{d.name}</span>
-                  <span class="plx-en">{d.enName}</span>
+                  <span>{localizeDirectionName(d, uiLang)}</span>
+                  {d.enName && d.enName !== localizeDirectionName(d, uiLang) && (
+                    <span class="plx-en">{d.enName}</span>
+                  )}
                 </div>
                 <div class="plx-meta">
                   {selectedIdx === i && <span class="plx-picked">{t('appliedTag')}</span>}

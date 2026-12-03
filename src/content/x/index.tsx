@@ -1,5 +1,5 @@
 import { render } from 'preact';
-import { createTranslator } from '@/core/i18n';
+import { createTranslator, localizeDirectionName } from '@/core/i18n';
 import { getLangMeta } from '@/core/languages';
 import { detectDominantScript, shouldAutoSuggestCompose } from '@/core/parsers';
 import { DEFAULT_DIRECTIONS } from '@/core/prompts';
@@ -438,10 +438,13 @@ interface PanelState {
           }
         }}
         onCopy={(idx, text) => {
+          const t = createTranslator(settings.uiLang);
+          const dir = st.directions[idx];
+          const name = dir ? localizeDirectionName(dir, settings.uiLang) : '';
           navigator.clipboard
             .writeText(text)
-            .then(() => showToast(`已复制方向 ${idx + 1}（${st.directions[idx]?.name || ''}）`, 1800))
-            .catch(() => showToast('复制失败', 1800));
+            .then(() => showToast(t('toastCopied', { n: idx + 1, name }), 1800))
+            .catch(() => showToast(t('toastCopyFailed'), 1800));
         }}
         onClose={() => closePanel(st)}
       />,
@@ -569,7 +572,6 @@ interface PanelState {
           chip.setAttribute('data-paraline-x', 'keep');
           chip.setAttribute('data-paraline-ignore', '1');
           chip.className = 'plx-keep-chip';
-          chip.textContent = '原';
           chip.addEventListener('mousedown', (e) => e.preventDefault());
           chip.addEventListener('click', (e) => {
             e.preventDefault();
@@ -582,10 +584,9 @@ interface PanelState {
           if (list) list.appendChild(chip);
           else btn.before(chip);
         }
+        chip.textContent = t('keepOrigChip');
         chip.classList.toggle('on', settings.xComposer.keepOriginal);
-        chip.title = settings.xComposer.keepOriginal
-          ? '保持原文已开启：点发送将直接发原语言'
-          : '点亮后可直接发送原语言，不弹出 5 选面板';
+        chip.title = settings.xComposer.keepOriginal ? t('keepOrigOnTitle') : t('keepOrigOffTitle');
       }
     });
   }

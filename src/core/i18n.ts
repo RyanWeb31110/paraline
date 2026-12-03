@@ -198,6 +198,22 @@ const zhCN = {
   footFillTip: '点击任一卡片直接填入输入框，微调后发送',
   footCopyTip: '点击任一卡片自动复制到剪贴板',
   footKeys: 'Esc 关闭 · {key} 唤起',
+  pdfParsing: '正在解析 PDF…',
+  pdfFetching: '正在请求在线 PDF…',
+  pdfLoadFailed: '加载 PDF 失败：{err}',
+  pdfUntranslated: '（未翻译）',
+  toastInserted: '已填入方向 {n}（{name}）',
+  toastCopied: '已复制方向 {n}（{name}）',
+  toastCopyFailed: '复制失败',
+  toastNeedDraft: '请先输入草稿内容',
+  toastSameLangReply: '与对方推文同语种，按原样直接回复',
+  toastDisconnected: '后台连接中断，请点「换一批」重试',
+  toastGenFailed: '生成失败',
+  keepOrigChip: '原',
+  keepOrigOnTitle: '保持原文已开启：点发送将直接发原语言',
+  keepOrigOffTitle: '点亮后可直接发送原语言，不弹出 5 选面板',
+  dirNameLabel: '方向名称',
+  dirTagLabel: '英文标签（给模型参考）',
 };
 
 const zhTW: typeof zhCN = {
@@ -274,6 +290,22 @@ const zhTW: typeof zhCN = {
   footFillTip: '點擊任一卡片直接填入輸入框，微調後發送',
   footCopyTip: '點擊任一卡片自動複製到剪貼簿',
   footKeys: 'Esc 關閉 · {key} 喚起',
+  pdfParsing: '正在解析 PDF…',
+  pdfFetching: '正在讀取線上 PDF…',
+  pdfLoadFailed: '載入 PDF 失敗：{err}',
+  pdfUntranslated: '（未翻譯）',
+  toastInserted: '已填入方向 {n}（{name}）',
+  toastCopied: '已複製方向 {n}（{name}）',
+  toastCopyFailed: '複製失敗',
+  toastNeedDraft: '請先輸入草稿內容',
+  toastSameLangReply: '與對方貼文同語種，按原樣直接回覆',
+  toastDisconnected: '背景連線中斷，請點「換一批」重試',
+  toastGenFailed: '生成失敗',
+  keepOrigChip: '原',
+  keepOrigOnTitle: '保持原文已開啟：點發送將直接發原語言',
+  keepOrigOffTitle: '點亮後可直接發送原語言，不彈出 5 選面板',
+  dirNameLabel: '方向名稱',
+  dirTagLabel: '英文標籤（供模型參考）',
 };
 
 const en: typeof zhCN = {
@@ -442,6 +474,22 @@ const en: typeof zhCN = {
   footFillTip: 'Click any card to insert into the editor, then edit & send',
   footCopyTip: 'Click any card to copy to clipboard',
   footKeys: 'Esc close · {key} open',
+  pdfParsing: 'Parsing PDF…',
+  pdfFetching: 'Fetching online PDF…',
+  pdfLoadFailed: 'Failed to load PDF: {err}',
+  pdfUntranslated: '(Not translated)',
+  toastInserted: 'Inserted #{n} ({name})',
+  toastCopied: 'Copied #{n} ({name})',
+  toastCopyFailed: 'Copy failed',
+  toastNeedDraft: 'Please type a draft first',
+  toastSameLangReply: 'Same language as original post — sending as-is',
+  toastDisconnected: 'Background connection lost. Click Regenerate to retry.',
+  toastGenFailed: 'Generation failed',
+  keepOrigChip: 'Raw',
+  keepOrigOnTitle: 'Keep Original ON: Post sends your draft as-is',
+  keepOrigOffTitle: 'Turn on to post your draft as-is without opening 5-Style',
+  dirNameLabel: 'Direction Name',
+  dirTagLabel: 'Style Tag (EN)',
 };
 
 const ja: typeof zhCN = {
@@ -590,4 +638,95 @@ export function createTranslator(uiLang?: UiLang) {
     }
     return text;
   };
+}
+
+// ---------------- Localized Built-in Labels (Directions, Providers, Default Profiles) ----------------
+const BUILTIN_DIRECTION_NAMES: Record<string, Record<ResolvedUiLang, string>> = {
+  casual: { 'zh-CN': '地道口语', 'zh-TW': '道地口語', en: 'Native Casual', ja: '自然な口語', ko: '자연스러운 구어체' },
+  punchy: { 'zh-CN': '短平快·金句', 'zh-TW': '短平快·金句', en: 'Punchy & Sharp', ja: '簡潔・パンチ', ko: '짧고 강렬하게' },
+  insightful: { 'zh-CN': '专业洞察', 'zh-TW': '專業洞察', en: 'Insightful & Crisp', ja: '専門的インサイト', ko: '전문적 인사이트' },
+  witty: { 'zh-CN': '幽默·玩梗', 'zh-TW': '幽默·玩梗', en: 'Witty & Playful', ja: 'ユーモア・軽快', ko: '위트 · 유머' },
+  engaging: { 'zh-CN': '强互动·钩子', 'zh-TW': '強互動·鉤子', en: 'Engaging & Hook', ja: '対話・フック', ko: '소통 · 훅' },
+  'gh-concise': { 'zh-CN': '简洁直给', 'zh-TW': '簡潔直給', en: 'Concise Dev', ja: '簡潔エンジニア', ko: '간결한 개발자' },
+  'gh-polite': { 'zh-CN': '礼貌协作', 'zh-TW': '禮貌協作', en: 'Polite Maintainer', ja: '丁寧な協業', ko: '정중한 협업' },
+  'gh-structured': { 'zh-CN': '结构清晰', 'zh-TW': '結構清晰', en: 'Structured Issue/RFC', ja: '構造化 Issue/RFC', ko: '구조화된 Issue/RFC' },
+  'gh-review': { 'zh-CN': '建设性建议', 'zh-TW': '建設性建議', en: 'Constructive Review', ja: '建設的レビュー', ko: '건설적 리뷰' },
+  'gh-casual': { 'zh-CN': '轻松社区感', 'zh-TW': '輕鬆社群感', en: 'Friendly OSS', ja: '親しみやすい OSS', ko: '친근한 OSS' },
+  'cm-native': { 'zh-CN': '真实网友口吻', 'zh-TW': '真實網友口吻', en: 'Authentic Native', ja: '自然なネイティブ', ko: '자연스러운 커뮤니티' },
+  'cm-sharp': { 'zh-CN': '观点犀利', 'zh-TW': '觀點犀利', en: 'Sharp & Direct', ja: '鋭く端的', ko: '날카롭고 직설적' },
+  'cm-builder': { 'zh-CN': '独立开发者分享', 'zh-TW': '獨立開發者分享', en: 'Show HN / Builder', ja: '個人開発者トーン', ko: '인디 빌더 공유' },
+  'cm-helpful': { 'zh-CN': '干货解答', 'zh-TW': '乾貨解答', en: 'Helpful Breakdown', ja: '丁寧な解説', ko: '실용적 해설' },
+  'cm-discuss': { 'zh-CN': '自然引发讨论', 'zh-TW': '自然引發討論', en: 'Discussion Starter', ja: '議論を促す', ko: '토론 유도' },
+  'em-warm': { 'zh-CN': '自然高效', 'zh-TW': '自然高效', en: 'Warm & Crisp', ja: '自然で簡潔', ko: '자연스럽고 명쾌함' },
+  'em-brief': { 'zh-CN': '极简快讯', 'zh-TW': '極簡快訊', en: 'Executive Brief', ja: '要点のみ簡潔', ko: '핵심 요약' },
+  'em-formal': { 'zh-CN': '正式得体', 'zh-TW': '正式得體', en: 'Formal & Polished', ja: 'フォーマル・丁寧', ko: '격식 있고 정중함' },
+  'em-outreach': { 'zh-CN': '破冰建联', 'zh-TW': '破冰建聯', en: 'Friendly Outreach', ja: '親しみやすい連絡', ko: '친근한 아웃리치' },
+  'em-pushback': { 'zh-CN': '温和有边界', 'zh-TW': '溫和有邊界', en: 'Polite Pushback', ja: '穏やかなお断り', ko: '정중한 거절/조율' },
+  'gn-natural': { 'zh-CN': '自然地道', 'zh-TW': '自然道地', en: 'Natural Everyday', ja: '自然な日常表現', ko: '자연스러운 일상' },
+  'gn-concise': { 'zh-CN': '简明精炼', 'zh-TW': '簡明精煉', en: 'Short & Clear', ja: '簡潔・明快', ko: '짧고 명확함' },
+  'gn-pro': { 'zh-CN': '专业严谨', 'zh-TW': '專業嚴謹', en: 'Clear & Professional', ja: 'プロフェッショナル', ko: '전문적이고 명확함' },
+  'gn-friendly': { 'zh-CN': '亲切友善', 'zh-TW': '親切友善', en: 'Warm & Friendly', ja: '親しみやすい', ko: '따뜻하고 친근함' },
+  'gn-expressive': { 'zh-CN': '更有表现力', 'zh-TW': '更有表現力', en: 'Vivid & Expressive', ja: '表現豊か', ko: '생동감 있는 표현' },
+};
+
+const ALL_DEFAULT_DIR_NAMES = new Set(
+  Object.values(BUILTIN_DIRECTION_NAMES).flatMap((m) => Object.values(m)),
+);
+
+export function localizeDirectionName(
+  dir: { id: string; name: string; enName?: string },
+  uiLang?: UiLang,
+): string {
+  const resolved = resolveUiLang(uiLang);
+  const table = BUILTIN_DIRECTION_NAMES[dir.id];
+  // Only auto-localize if the user hasn't renamed it to a custom label
+  if (table && (!dir.name || ALL_DEFAULT_DIR_NAMES.has(dir.name.trim()))) {
+    return table[resolved] || dir.enName || dir.name;
+  }
+  return dir.name || dir.enName || dir.id;
+}
+
+const DEFAULT_PROFILE_LABELS: Record<string, Record<ResolvedUiLang, string>> = {
+  default_gemini: {
+    'zh-CN': 'Gemini Flash（阅读推荐）',
+    'zh-TW': 'Gemini Flash（閱讀推薦）',
+    en: 'Gemini Flash (Reading)',
+    ja: 'Gemini Flash（読書向け）',
+    ko: 'Gemini Flash (읽기 추천)',
+  },
+  default_claude: {
+    'zh-CN': 'Claude Sonnet（发推写作推荐）',
+    'zh-TW': 'Claude Sonnet（寫作推薦）',
+    en: 'Claude Sonnet (Writing)',
+    ja: 'Claude Sonnet（執筆向け）',
+    ko: 'Claude Sonnet (글쓰기 추천)',
+  },
+};
+
+const ALL_DEFAULT_PROFILE_LABELS = new Set(
+  Object.values(DEFAULT_PROFILE_LABELS).flatMap((m) => Object.values(m)),
+);
+
+export function localizeProfileLabel(profile: { id: string; label: string }, uiLang?: UiLang): string {
+  const resolved = resolveUiLang(uiLang);
+  const table = DEFAULT_PROFILE_LABELS[profile.id];
+  if (table && (!profile.label || ALL_DEFAULT_PROFILE_LABELS.has(profile.label.trim()))) {
+    return table[resolved];
+  }
+  return profile.label;
+}
+
+const CUSTOM_PROVIDER_NAMES: Record<ResolvedUiLang, string> = {
+  'zh-CN': '自定义 / Ollama',
+  'zh-TW': '自訂 / Ollama',
+  en: 'Custom / Ollama',
+  ja: 'カスタム / Ollama',
+  ko: '사용자 지정 / Ollama',
+};
+
+export function localizeProviderName(providerId: string, fallbackName: string, uiLang?: UiLang): string {
+  if (providerId === 'custom') {
+    return CUSTOM_PROVIDER_NAMES[resolveUiLang(uiLang)] || 'Custom / Ollama';
+  }
+  return fallbackName;
 }
