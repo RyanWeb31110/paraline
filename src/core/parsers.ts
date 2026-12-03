@@ -48,7 +48,7 @@ export function makeBatchParser(
   };
 }
 
-// ---------------- 5-Direction X Compose Stream Parser (@@1..@@5) ----------------
+// ---------------- 5-Direction Compose Stream Parser (@@1..@@5) ----------------
 const COMPOSE_HEADER = /^@@([1-5])(?:[ \t][^\n]*)?[ \t]*$/gm;
 const COMPOSE_FALLBACK_HEADER = /^(?:#{1,3}\s*|\*\*\s*)([1-5])[.):：、\s][^\n]*$/gm;
 
@@ -69,7 +69,7 @@ export function parseComposeBlock(rawBody: string): ComposeVariant {
   while (idx < lines.length && !lines[idx].trim()) idx++;
   let textLines = lines.slice(idx);
   if (textLines.length) {
-    const tm = textLines[0].match(/^(?:TEXT|推文|英文)\s*[:：]\s*(.*)$/i);
+    const tm = textLines[0].match(/^(?:TEXT|推文|译文|英文)\s*[:：]\s*(.*)$/i);
     if (tm) {
       if (tm[1].trim()) textLines[0] = tm[1];
       else textLines = textLines.slice(1);
@@ -125,11 +125,17 @@ export function makeComposeParser(
   };
 }
 
-// ---------------- Language & X Character Helpers ----------------
+// ---------------- Multi-Script Language Detection Helpers ----------------
 const HAN_RE = /[\u3400-\u9fff\uf900-\ufaff]/g;
 const KANA_RE = /[\u3040-\u30ff]/g;
 const HANGUL_RE = /[\uac00-\ud7af]/g;
+const CYRILLIC_RE = /[\u0400-\u04ff]/g;
+const ARABIC_RE = /[\u0600-\u06ff]/g;
+const DEVANAGARI_RE = /[\u0900-\u097f]/g;
+const THAI_RE = /[\u0e00-\u0e7f]/g;
 const LATIN_WORD_RE = /[A-Za-z]{2,}/g;
+const NON_EN_LATIN_RE = /[áéíóúñüçàèìòùâêîôûäößãõłśźżćęąńğışăđơưÁÉÍÓÚÑÜÇÀÈÌÒÙÂÊÎÔÛÄÖÃÕŁŚŹŻĆĘĄŃĞİŞĂĐƠƯ]/g;
+const VIET_SPECIFIC_RE = /[ăđơưệộậựảẻỉỏủỷằắẳẵặầấẩẫậềếểễệồốổỗộờớởỡợừứửữự]/gi;
 
 export function countScripts(text: string) {
   const cleaned = text
@@ -140,8 +146,29 @@ export function countScripts(text: string) {
     han: (cleaned.match(HAN_RE) || []).length,
     kana: (cleaned.match(KANA_RE) || []).length,
     hangul: (cleaned.match(HANGUL_RE) || []).length,
+    cyrillic: (cleaned.match(CYRILLIC_RE) || []).length,
+    arabic: (cleaned.match(ARABIC_RE) || []).length,
+    devanagari: (cleaned.match(DEVANAGARI_RE) || []).length,
+    thai: (cleaned.match(THAI_RE) || []).length,
     latin: (cleaned.match(LATIN_WORD_RE) || []).length,
+    nonEnLatin: (cleaned.match(NON_EN_LATIN_RE) || []).length,
+    viet: (cleaned.match(VIET_SPECIFIC_RE) || []).length,
   };
+}
+
+export function detectDominantScript(text: string): string {
+  const c = countScripts(text);
+  if (c.kana >= 2 && c.kana >= c.han * 0.15) return 'ja';
+  if (c.han >= 2 && c.han >= c.latin) return 'zh';
+  if (c.hangul >= 2) return 'ko';
+  if (c.cyrillic >= 3) return 'cyrillic';
+  if (c.arabic >= 3) return 'ar';
+  if (c.devanagari >= 3) return 'hi';
+  if (c.thai >= 3) return 'th';
+  if (c.viet >= 2) return 'vi';
+  if (c.latin >= 2 && c.nonEnLatin === 0) return 'en';
+  if (c.latin >= 2) return 'latin-other';
+  return 'unknown';
 }
 
 export function isJapaneseText(text: string): boolean {
@@ -155,21 +182,76 @@ export function hasChineseDraft(text: string): boolean {
   return c.han >= 1 && !(c.kana >= 2 && c.kana >= c.han * 0.15);
 }
 
+/**
+ * Checks whether a block of text is already very likely written in `targetLang`
+ * so the web translator can skip translating paragraphs already in the target language.
+ */
 export function isLikelyTargetLang(text: string, targetLang: TargetLang): boolean {
   const c = countScripts(text);
-  if (targetLang === 'zh-CN') {
-    return c.han >= 2 && c.han >= c.latin * 1.2 && c.kana < 2;
+  switch (targetLang) {
+    case 'zh-CN':
+    case 'zh-TW':
+      return c.han >= 2 && c.han >= c.latin * 1.2 && c.kana < 2;
+    case 'ja':
+      return c.kana >= 2;
+    case 'ko':
+      return c.hangul >= 2;
+    case 'ru':
+    case 'uk':
+      return c.cyrillic >= 3 && c.cyrillic >= c.latin * 2;
+    case 'ar':
+      return c.arabic >= 3;
+    case 'hi':
+      return c.devanagari >= 3;
+    case 'th':
+      return c.thai >= 3;
+    case 'vi':
+      return c.viet >= 2;
+    case 'en':
+      return (
+        c.latin >= 2 &&
+        c.han === 0 &&
+        c.kana === 0 &&
+        c.hangul === 0 &&
+        c.cyrillic === 0 &&
+        c.arabic === 0 &&
+        c.devanagari === 0 &&
+        c.thai === 0 &&
+        c.nonEnLatin === 0
+      );
+    default:
+      // For shared Latin-script languages (es, fr, de, pt, it, id, tr, pl, nl),
+      // don't skip purely by script so English -> Spanish/French/German always translates.
+      return false;
   }
-  if (targetLang === 'en') {
-    return c.latin >= 2 && c.han === 0 && c.kana === 0 && c.hangul === 0;
+}
+
+/**
+ * Determines whether a user's draft in an input box should trigger the floating
+ * "✦ 5选写作" hint pill or X send interception for the chosen `composeTargetLang`.
+ */
+export function shouldAutoSuggestCompose(text: string, composeTargetLang: TargetLang): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length < 2) return false;
+  const c = countScripts(trimmed);
+  const totalMeaningful =
+    c.han + c.kana + c.hangul + c.cyrillic + c.arabic + c.devanagari + c.thai + c.latin;
+  if (totalMeaningful < 1) return false;
+
+  if (composeTargetLang === 'en') {
+    // Non-Latin characters or accented European characters clearly indicate non-English input
+    return (
+      c.han >= 1 ||
+      c.kana >= 1 ||
+      c.hangul >= 1 ||
+      c.cyrillic >= 2 ||
+      c.arabic >= 2 ||
+      c.devanagari >= 2 ||
+      c.thai >= 2 ||
+      c.nonEnLatin >= 1
+    );
   }
-  if (targetLang === 'ja') {
-    return c.kana >= 2;
-  }
-  if (targetLang === 'ko') {
-    return c.hangul >= 2;
-  }
-  return false;
+  return !isLikelyTargetLang(trimmed, composeTargetLang);
 }
 
 // X (Twitter) weighted character count: URL = 23, Latin/ASCII = 1, CJK/Emoji = 2

@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { COMPOSE_PRESETS, detectPresetForHost } from '@/core/compose-presets';
+import { SUPPORTED_LANGS } from '@/core/languages';
 import { streamBatchTranslate, streamComposeVariants } from '@/core/llm';
-import { makeBatchParser, makeComposeParser, parseComposeBlock, xCharCount } from '@/core/parsers';
+import {
+  isLikelyTargetLang,
+  makeBatchParser,
+  makeComposeParser,
+  parseComposeBlock,
+  shouldAutoSuggestCompose,
+  xCharCount,
+} from '@/core/parsers';
 import { buildComposeSystem } from '@/core/prompts';
 import { normalizeAnthropicUrl, normalizeOpenAIUrl, resolveProfile } from '@/core/providers';
 import type { ModelProfile } from '@/core/types';
@@ -118,6 +126,35 @@ describe('Paraline streaming parsers', () => {
 
     const emailPrompt = buildComposeSystem(COMPOSE_PRESETS.email.directions, { presetId: 'email' });
     expect(emailPrompt).toContain('Executive Brief');
+  });
+
+  it('supports 20 languages with accurate script detection and multilingual compose prompts', () => {
+    expect(SUPPORTED_LANGS.length).toBe(20);
+
+    // Reading skip checks
+    expect(isLikelyTargetLang('これはテストです', 'ja')).toBe(true);
+    expect(isLikelyTargetLang('Привет мир это тест', 'ru')).toBe(true);
+    expect(isLikelyTargetLang('مرحبا بالعالم هذا اختبار', 'ar')).toBe(true);
+    expect(isLikelyTargetLang('Hello world this is English', 'en')).toBe(true);
+    expect(isLikelyTargetLang('Hola, ¿cómo estás hoy?', 'en')).toBe(false);
+
+    // Writing auto-suggest across language pairs
+    expect(shouldAutoSuggestCompose('今天发布新版本', 'en')).toBe(true);
+    expect(shouldAutoSuggestCompose('今日はいい天気ですね', 'en')).toBe(true);
+    expect(shouldAutoSuggestCompose('Hola, ¿qué tal?', 'en')).toBe(true);
+    expect(shouldAutoSuggestCompose('Shipping the new release today.', 'en')).toBe(false);
+    expect(shouldAutoSuggestCompose('Shipping the new release today.', 'ja')).toBe(true);
+
+    // Multilingual compose prompt (e.g. any source -> Japanese output with English notes)
+    const jaPrompt = buildComposeSystem(COMPOSE_PRESETS.x.directions, {
+      presetId: 'x',
+      targetLang: 'ja',
+      noteLang: 'en',
+    });
+    expect(jaPrompt).toContain('native Japanese');
+    expect(jaPrompt).toContain('Output every version\'s TEXT strictly in Japanese');
+    expect(jaPrompt).toContain('one short phrase in English');
+    expect(jaPrompt).not.toContain('{LANG}');
   });
 });
 

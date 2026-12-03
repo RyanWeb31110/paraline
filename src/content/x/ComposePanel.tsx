@@ -1,6 +1,7 @@
 import { useState } from 'preact/hooks';
+import { SUPPORTED_LANGS } from '@/core/languages';
 import { xCharCount } from '@/core/parsers';
-import type { ComposeDirection, ComposeVariant } from '@/core/types';
+import type { ComposeDirection, ComposeVariant, TargetLang } from '@/core/types';
 
 export interface ProfileSummary {
   id: string;
@@ -13,6 +14,7 @@ export interface ProfileSummary {
 export interface ComposePanelProps {
   theme: 'light' | 'dim' | 'dark';
   origDraft: string;
+  targetLang: TargetLang;
   directions: ComposeDirection[];
   variants: ComposeVariant[];
   profiles: ProfileSummary[];
@@ -22,10 +24,11 @@ export interface ComposePanelProps {
   error: string;
   showNotes: boolean;
   fromSend: boolean;
+  onChangeTargetLang: (lang: TargetLang) => void;
   onChangeProfile: (profileId: string) => void;
   onGenerate: (opts: { refinement: string; regenerate: boolean }) => void;
   onPickVariant: (idx: number, text: string) => void;
-  onRestoreChinese: () => void;
+  onRestoreOriginal: () => void;
   onSendOriginal: () => void;
   onCopy: (idx: number, text: string) => void;
   onClose: () => void;
@@ -34,6 +37,7 @@ export interface ComposePanelProps {
 export function ComposePanel({
   theme,
   origDraft,
+  targetLang,
   directions,
   variants,
   profiles,
@@ -43,10 +47,11 @@ export function ComposePanel({
   error,
   showNotes,
   fromSend,
+  onChangeTargetLang,
   onChangeProfile,
   onGenerate,
   onPickVariant,
-  onRestoreChinese,
+  onRestoreOriginal,
   onSendOriginal,
   onCopy,
   onClose,
@@ -57,7 +62,19 @@ export function ComposePanel({
     <div class="plx-panel" data-theme={theme}>
       <div class="plx-head">
         <div class="plx-title">
-          <span class="plx-badge">Paraline · 英译 5 选</span>
+          <span class="plx-badge">Paraline · 5 选写作</span>
+          <select
+            class="plx-prof"
+            value={targetLang}
+            title="切换输出目标语言（20 种全语种）"
+            onChange={(e) => onChangeTargetLang((e.target as HTMLSelectElement).value as TargetLang)}
+          >
+            {SUPPORTED_LANGS.map((l) => (
+              <option key={l.code} value={l.code}>
+                → {l.native}
+              </option>
+            ))}
+          </select>
           {profiles.length > 0 && (
             <select
               class="plx-prof"
@@ -76,8 +93,8 @@ export function ComposePanel({
 
         <div class="plx-actions">
           {selectedIdx >= 0 && (
-            <button type="button" class="plx-btn plx-btn-orig" onClick={onRestoreChinese}>
-              恢复中文
+            <button type="button" class="plx-btn plx-btn-orig" onClick={onRestoreOriginal}>
+              恢复原稿
             </button>
           )}
           <button
@@ -90,7 +107,7 @@ export function ComposePanel({
           </button>
           {fromSend && (
             <button type="button" class="plx-btn plx-btn-sendzh" onClick={onSendOriginal}>
-              原样发中文
+              原样发送
             </button>
           )}
           <button type="button" class="plx-close" title="关闭面板 (Esc)" onClick={onClose}>
@@ -100,7 +117,7 @@ export function ComposePanel({
       </div>
 
       <div class="plx-draft">
-        <b>中文原稿：</b>
+        <b>原稿：</b>
         {origDraft}
       </div>
 

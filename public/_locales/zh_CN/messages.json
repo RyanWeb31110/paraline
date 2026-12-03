@@ -1,11 +1,11 @@
 {
   "extName": {
-    "message": "Paraline — BYOK 读写双语：全网英译5选 + 网页/视频/PDF"
+    "message": "Paraline — BYOK 全语种读写双语：5选写作 + 网页/视频/PDF"
   },
   "extShortName": {
     "message": "Paraline"
   },
   "extDesc": {
-    "message": "自带 Key 的读写双语神器：在 X/GitHub/Reddit/Gmail 中文一键生成 5 种母语英文，同时支持全网页、视频字幕与 PDF 双语对照。"
+    "message": "支持 20+ 全语种互译与母语级写作的 BYOK 神器：在 X/GitHub/Reddit/Gmail 生成 5 种目标语种风格，兼顾网页、视频字幕与 PDF。"
   }
 }

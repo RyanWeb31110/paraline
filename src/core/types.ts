@@ -1,6 +1,9 @@
+import type { TargetLang } from './languages';
+
+export type { TargetLang };
+
 export type ProviderId = 'claude' | 'openai' | 'gemini' | 'deepseek' | 'openrouter' | 'custom';
 export type ApiType = 'anthropic' | 'openai';
-export type TargetLang = 'zh-CN' | 'en' | 'ja' | 'ko' | 'es' | 'fr' | 'de';
 export type TranslationDomain = 'web' | 'subtitle' | 'pdf';
 export type SceneKey = 'web' | 'video' | 'pdf' | 'xCompose';
 export type DisplayMode = 'bilingual' | 'replace';
@@ -55,7 +58,9 @@ export interface XComposerSettings {
   interceptSend: boolean;
   showNotes: boolean;
   keepOriginal: boolean;
-  replyLang: 'follow' | 'always-en';
+  replyLang: 'follow' | 'always-target';
+  composeTargetLang: TargetLang;
+  noteLang: TargetLang;
   directions: ComposeDirection[];
 }
 

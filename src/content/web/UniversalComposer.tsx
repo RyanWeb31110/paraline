@@ -4,8 +4,9 @@ import {
   detectPresetForHost,
   extractPageContextForPreset,
 } from '@/core/compose-presets';
-import { hasChineseDraft, xCharCount } from '@/core/parsers';
-import type { ComposeDirection, ComposePresetId, ComposeVariant } from '@/core/types';
+import { SUPPORTED_LANGS, getLangMeta } from '@/core/languages';
+import { shouldAutoSuggestCompose, xCharCount } from '@/core/parsers';
+import type { ComposeDirection, ComposePresetId, ComposeVariant, TargetLang } from '@/core/types';
 
 interface ProfileSummary {
   id: string;
@@ -19,6 +20,7 @@ export interface UniversalComposerProps {
   enabled: boolean;
   showHintPill: boolean;
   showNotes: boolean;
+  defaultTargetLang: TargetLang;
   openSignal: number;
 }
 
@@ -80,11 +82,18 @@ function emptyVariants(): ComposeVariant[] {
   return Array.from({ length: 5 }, () => ({ note: '', text: '', done: false }));
 }
 
-export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal }: UniversalComposerProps) {
+export function UniversalComposer({
+  enabled,
+  showHintPill,
+  showNotes,
+  defaultTargetLang,
+  openSignal,
+}: UniversalComposerProps) {
   const isXSite = /^(?:www\.)?(?:x|twitter)\.com$/i.test(location.hostname);
 
   const [open, setOpen] = useState(false);
   const [presetId, setPresetId] = useState<ComposePresetId>(() => detectPresetForHost(location.hostname));
+  const [targetLang, setTargetLang] = useState<TargetLang>(defaultTargetLang);
   const [draft, setDraft] = useState('');
   const [origDraft, setOrigDraft] = useState('');
   const [refinement, setRefinement] = useState('');
@@ -163,22 +172,30 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
     return port;
   }
 
-  async function refreshProfiles(): Promise<string> {
+  useEffect(() => {
+    setTargetLang(defaultTargetLang);
+  }, [defaultTargetLang]);
+
+  async function refreshProfiles(): Promise<{ profileId: string; composeLang: TargetLang }> {
     try {
       const r = await chrome.runtime.sendMessage({ type: 'getProfiles', scene: 'xCompose' });
+      const composeLang: TargetLang = r?.composeTargetLang || targetLang;
+      setTargetLang(composeLang);
       if (r?.profiles) {
         setProfiles(r.profiles);
         const chosen = r.activeProfileId || r.profiles[0]?.id || '';
         setActiveProfileId(chosen);
-        return chosen;
+        return { profileId: chosen, composeLang };
       }
+      return { profileId: activeProfileId, composeLang };
     } catch {}
-    return activeProfileId;
+    return { profileId: activeProfileId, composeLang: targetLang };
   }
 
   function runGenerate(opts: {
     text: string;
     preset: ComposePresetId;
+    lang: TargetLang;
     profileId: string;
     refineText: string;
     regenerate: boolean;
@@ -199,6 +216,7 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
         type: 'compose',
         req,
         presetId: opts.preset,
+        targetLang: opts.lang,
         draft: opts.text,
         context,
         refinement: opts.refineText,
@@ -229,14 +247,15 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
     setHintRect(null);
     setSelectedIdx(-1);
 
-    const profId = await refreshProfiles();
+    const { profileId, composeLang } = await refreshProfiles();
     if (currentText) {
       setDraft(currentText);
       setOrigDraft(currentText);
       runGenerate({
         text: currentText,
         preset: detected,
-        profileId: profId,
+        lang: composeLang,
+        profileId,
         refineText: '',
         regenerate: false,
       });
@@ -267,7 +286,7 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
         return;
       }
       const txt = readEditableText(el);
-      if (!hasChineseDraft(txt)) {
+      if (!shouldAutoSuggestCompose(txt, targetLang)) {
         setHintRect(null);
         return;
       }
@@ -318,11 +337,12 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
       document.removeEventListener('input', onInput, true);
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [enabled, isXSite, showHintPill, open]);
+  }, [enabled, isXSite, showHintPill, open, targetLang]);
 
   if (!enabled || isXSite) return null;
 
   const presetMeta = COMPOSE_PRESETS[presetId];
+  const langMeta = getLangMeta(targetLang);
 
   return (
     <div class="plu-root">
@@ -331,11 +351,11 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
           type="button"
           class="plu-hint-pill"
           style={{ top: `${hintRect.top}px`, left: `${hintRect.left}px` }}
-          title="Paraline 全网英译 5 选 (Alt+E)"
+          title={`Paraline 全语种 5 选写作 → ${langMeta.native} (Alt+E)`}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => void openForCurrentTarget(false)}
         >
-          ✦ 英译5选
+          ✦ 5选写作
         </button>
       )}
 
@@ -345,7 +365,7 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
             {/* Header */}
             <div class="plu-head">
               <div class="plu-head-left">
-                <span class="plu-badge">Paraline · 英译 5 选</span>
+                <span class="plu-badge">Paraline · 5 选写作</span>
                 <select
                   class="plu-select"
                   value={presetId}
@@ -358,6 +378,7 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
                       runGenerate({
                         text: draft,
                         preset: nextPreset,
+                        lang: targetLang,
                         profileId: activeProfileId,
                         refineText: refinement.trim(),
                         regenerate: false,
@@ -368,6 +389,33 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
                   {(Object.keys(COMPOSE_PRESETS) as ComposePresetId[]).map((k) => (
                     <option key={k} value={k}>
                       {COMPOSE_PRESETS[k].label}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  class="plu-select"
+                  value={targetLang}
+                  title="切换目标输出语言（20 种全语种）"
+                  onChange={(e) => {
+                    const nextLang = (e.target as HTMLSelectElement).value as TargetLang;
+                    setTargetLang(nextLang);
+                    void chrome.runtime.sendMessage({ type: 'setComposeTargetLang', targetLang: nextLang });
+                    if (draft.trim()) {
+                      runGenerate({
+                        text: draft,
+                        preset: presetId,
+                        lang: nextLang,
+                        profileId: activeProfileId,
+                        refineText: refinement.trim(),
+                        regenerate: false,
+                      });
+                    }
+                  }}
+                >
+                  {SUPPORTED_LANGS.map((l) => (
+                    <option key={l.code} value={l.code}>
+                      → {l.native}
                     </option>
                   ))}
                 </select>
@@ -385,6 +433,7 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
                         runGenerate({
                           text: draft,
                           preset: presetId,
+                          lang: targetLang,
                           profileId: nextProf,
                           refineText: refinement.trim(),
                           regenerate: false,
@@ -409,11 +458,11 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
                     onClick={() => {
                       if (activeElRef.current && writeEditableText(activeElRef.current, origDraft)) {
                         setSelectedIdx(-1);
-                        flashToast('已恢复中文原稿');
+                        flashToast('已恢复原稿');
                       }
                     }}
                   >
-                    恢复中文
+                    恢复原稿
                   </button>
                 )}
                 <button
@@ -424,6 +473,7 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
                     runGenerate({
                       text: draft,
                       preset: presetId,
+                      lang: targetLang,
                       profileId: activeProfileId,
                       refineText: refinement.trim(),
                       regenerate: true,
@@ -452,7 +502,7 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
               <textarea
                 rows={2}
                 value={draft}
-                placeholder="输入或编辑中文草稿，按 Cmd/Ctrl+Enter 生成 5 种地道英文…"
+                placeholder={`用任意语言输入草稿，按 Cmd/Ctrl+Enter 生成 5 种地道 ${langMeta.native}…`}
                 onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)}
                 onKeyDown={(e) => {
                   e.stopPropagation();
@@ -462,6 +512,7 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
                     runGenerate({
                       text: draft,
                       preset: presetId,
+                      lang: targetLang,
                       profileId: activeProfileId,
                       refineText: refinement.trim(),
                       regenerate: false,
@@ -478,6 +529,7 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
                   runGenerate({
                     text: draft,
                     preset: presetId,
+                    lang: targetLang,
                     profileId: activeProfileId,
                     refineText: refinement.trim(),
                     regenerate: false,
@@ -493,7 +545,7 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
               <input
                 type="text"
                 value={refinement}
-                placeholder="微调要求（可选）：如「更简洁」「语气更委婉」「强调我们已修复」… 回车重译"
+                placeholder="微调要求（可选）：如「更简洁」「语气更委婉」「用敬语」… 回车重译"
                 onInput={(e) => setRefinement((e.target as HTMLInputElement).value)}
                 onKeyDown={(e) => {
                   e.stopPropagation();
@@ -502,6 +554,7 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
                     runGenerate({
                       text: draft,
                       preset: presetId,
+                      lang: targetLang,
                       profileId: activeProfileId,
                       refineText: refinement.trim(),
                       regenerate: false,
@@ -517,6 +570,7 @@ export function UniversalComposer({ enabled, showHintPill, showNotes, openSignal
                   runGenerate({
                     text: draft,
                     preset: presetId,
+                    lang: targetLang,
                     profileId: activeProfileId,
                     refineText: refinement.trim(),
                     regenerate: false,

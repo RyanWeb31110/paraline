@@ -1,5 +1,6 @@
 import { clearCache, countCacheEntries, getCached, makeCacheKey, setCached } from '@/core/cache';
 import { COMPOSE_PRESETS } from '@/core/compose-presets';
+import { isSupportedLang } from '@/core/languages';
 import { googleTranslate, pingProfile, streamBatchTranslate, streamComposeVariants } from '@/core/llm';
 import { isProfileReady, normalizeProfile } from '@/core/providers';
 import { loadSettings, patchSettings, resolveSceneProfile } from '@/core/storage';
@@ -67,7 +68,20 @@ async function handleMessage(msg: Record<string, unknown>) {
       })),
       activeProfileId: settings.profiles.some((p) => p.id === preferred) ? preferred : settings.activeProfileId,
       directions: settings.xComposer.directions,
+      composeTargetLang: settings.xComposer.composeTargetLang,
+      noteLang: settings.xComposer.noteLang,
     };
+  }
+
+  if (msg.type === 'setComposeTargetLang') {
+    if (isSupportedLang(msg.targetLang)) {
+      await patchSettings((prev) => ({
+        ...prev,
+        xComposer: { ...prev.xComposer, composeTargetLang: msg.targetLang as TargetLang },
+      }));
+      return { ok: true };
+    }
+    return { ok: false, error: '不支持的语言代码' };
   }
 
   if (msg.type === 'setSceneProfile') {
@@ -332,6 +346,10 @@ chrome.runtime.onConnect.addListener((port) => {
 
       const presetId: ComposePresetId =
         msg.presetId && msg.presetId in COMPOSE_PRESETS ? (msg.presetId as ComposePresetId) : 'x';
+      const targetLang: TargetLang = isSupportedLang(msg.targetLang)
+        ? msg.targetLang
+        : settings.xComposer.composeTargetLang;
+      const noteLang: TargetLang = isSupportedLang(msg.noteLang) ? msg.noteLang : settings.xComposer.noteLang;
       const directions = presetId === 'x' ? settings.xComposer.directions : COMPOSE_PRESETS[presetId].directions;
 
       const ac = new AbortController();
@@ -339,6 +357,7 @@ chrome.runtime.onConnect.addListener((port) => {
       post({
         type: 'meta',
         presetId,
+        targetLang,
         profileLabel: profile.label,
         model: profile.model,
         directions,
@@ -347,6 +366,8 @@ chrome.runtime.onConnect.addListener((port) => {
       try {
         await streamComposeVariants(profile, String(msg.draft || ''), {
           presetId,
+          targetLang,
+          noteLang,
           directions,
           context: String(msg.context || ''),
           refinement: String(msg.refinement || ''),

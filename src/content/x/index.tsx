@@ -1,8 +1,9 @@
 import { render } from 'preact';
-import { hasChineseDraft } from '@/core/parsers';
+import { getLangMeta } from '@/core/languages';
+import { detectDominantScript, shouldAutoSuggestCompose } from '@/core/parsers';
 import { DEFAULT_DIRECTIONS } from '@/core/prompts';
 import { loadSettings, onSettingsChanged, patchSettings } from '@/core/storage';
-import type { AppSettings, ComposeDirection, ComposeVariant } from '@/core/types';
+import type { AppSettings, ComposeDirection, ComposeVariant, TargetLang } from '@/core/types';
 import { COMPOSE_PANEL_CSS, ComposePanel, type ProfileSummary } from './ComposePanel';
 
 declare global {
@@ -179,6 +180,7 @@ interface PanelState {
   comp: HTMLElement;
   ed: HTMLElement;
   origDraft: string;
+  targetLang: TargetLang;
   selectedIdx: number;
   appliedText: string;
   variants: ComposeVariant[];
@@ -301,6 +303,9 @@ interface PanelState {
         st.profiles = r.profiles;
         st.activeProfileId = r.activeProfileId || r.profiles[0]?.id || '';
       }
+      if (r?.composeTargetLang) {
+        st.targetLang = r.composeTargetLang;
+      }
       if (Array.isArray(r?.directions) && r.directions.length === 5) {
         st.directions = r.directions;
       }
@@ -325,6 +330,8 @@ interface PanelState {
       getPort().postMessage({
         type: 'compose',
         req,
+        presetId: 'x',
+        targetLang: st.targetLang,
         draft: st.origDraft,
         context,
         refinement: opts.refinement,
@@ -363,6 +370,7 @@ interface PanelState {
       <ComposePanel
         theme={detectXTheme()}
         origDraft={st.origDraft}
+        targetLang={st.targetLang}
         directions={st.directions.length === 5 ? st.directions : DEFAULT_DIRECTIONS}
         variants={st.variants}
         profiles={st.profiles}
@@ -372,6 +380,11 @@ interface PanelState {
         error={st.error}
         showNotes={settings.xComposer.showNotes}
         fromSend={st.fromSend}
+        onChangeTargetLang={async (lang) => {
+          st.targetLang = lang;
+          await chrome.runtime.sendMessage({ type: 'setComposeTargetLang', targetLang: lang }).catch(() => {});
+          startGeneration(st, { refinement: '', regenerate: false });
+        }}
         onChangeProfile={async (profileId) => {
           st.activeProfileId = profileId;
           await chrome.runtime.sendMessage({ type: 'setSceneProfile', scene: 'xCompose', profileId }).catch(() => {});
@@ -390,7 +403,7 @@ interface PanelState {
             showToast(`填入失败：${(err as Error).message || err}`, 3200);
           }
         }}
-        onRestoreChinese={async () => {
+        onRestoreOriginal={async () => {
           try {
             await setEditorText(st.ed, st.origDraft);
             st.selectedIdx = -1;
@@ -399,7 +412,7 @@ interface PanelState {
             renderPanel(st);
             syncComposerToolbars();
           } catch (err) {
-            showToast(`恢复中文失败：${(err as Error).message || err}`, 3200);
+            showToast(`恢复原稿失败：${(err as Error).message || err}`, 3200);
           }
         }}
         onSendOriginal={async () => {
@@ -436,7 +449,12 @@ interface PanelState {
     const eds = editorsIn(comp);
     if (!eds.length) return null;
     if (lastFocusedEd && lastFocusedEd.isConnected && comp.contains(lastFocusedEd)) return lastFocusedEd;
-    return eds.find((ed) => hasChineseDraft(editorText(ed))) || eds.find((ed) => editorText(ed).trim()) || eds[0];
+    const lang = settings.xComposer.composeTargetLang;
+    return (
+      eds.find((ed) => shouldAutoSuggestCompose(editorText(ed), lang)) ||
+      eds.find((ed) => editorText(ed).trim()) ||
+      eds[0]
+    );
   }
 
   async function openComposePanel(comp: HTMLElement, targetEd?: HTMLElement | null, fromSend = false) {
@@ -444,7 +462,7 @@ interface PanelState {
     if (!ed) return;
     const cur = editorText(ed).trim();
     if (!cur) {
-      showToast('请先输入中文内容，再点击「英译 5 选」');
+      showToast('请先输入草稿内容，再点击「✦ 5选写作」');
       return;
     }
 
@@ -464,6 +482,7 @@ interface PanelState {
         comp,
         ed,
         origDraft: cur,
+        targetLang: settings.xComposer.composeTargetLang,
         selectedIdx: -1,
         appliedText: '',
         variants: emptyVariants(),
@@ -499,11 +518,13 @@ interface PanelState {
   }
 
   function syncComposerToolbars() {
+    const targetLang = settings.xComposer.composeTargetLang;
+    const targetName = getLangMeta(targetLang).native;
     document.querySelectorAll<HTMLElement>(SEND_SEL).forEach((btn) => {
       const comp = composerOf(btn);
       if (!comp) return;
       const eds = editorsIn(comp);
-      const hasZh = eds.some((ed) => hasChineseDraft(editorText(ed)));
+      const needsTr = eds.some((ed) => shouldAutoSuggestCompose(editorText(ed), targetLang));
       const list = comp.querySelector<HTMLElement>('[data-testid="toolBar"] [data-testid="ScrollSnap-List"]');
 
       const oldBtn = comp.querySelector<HTMLButtonElement>('[data-paraline-x="compose"]');
@@ -517,8 +538,7 @@ interface PanelState {
           trigger.setAttribute('data-paraline-x', 'compose');
           trigger.setAttribute('data-paraline-ignore', '1');
           trigger.className = 'plx-trigger-btn';
-          trigger.textContent = '✦ 英译5选';
-          trigger.title = 'Paraline：流式生成 5 种风格英文推文 (Alt+E)';
+          trigger.textContent = '✦ 5选写作';
           trigger.addEventListener('mousedown', (e) => e.preventDefault());
           trigger.addEventListener('click', (e) => {
             e.preventDefault();
@@ -528,11 +548,12 @@ interface PanelState {
           if (list) list.appendChild(trigger);
           else btn.before(trigger);
         }
-        trigger.classList.toggle('ready', hasZh);
+        trigger.title = `Paraline：流式生成 5 种风格 ${targetName} 推文 (Alt+E)`;
+        trigger.classList.toggle('ready', needsTr);
       }
 
       const oldKeep = comp.querySelector<HTMLElement>('[data-paraline-x="keep"]');
-      const showKeep = settings.xComposer.enabled && settings.xComposer.interceptSend && !isReplyBtn(btn) && hasZh;
+      const showKeep = settings.xComposer.enabled && settings.xComposer.interceptSend && !isReplyBtn(btn) && needsTr;
       if (!showKeep) {
         oldKeep?.remove();
       } else {
@@ -542,7 +563,7 @@ interface PanelState {
           chip.setAttribute('data-paraline-x', 'keep');
           chip.setAttribute('data-paraline-ignore', '1');
           chip.className = 'plx-keep-chip';
-          chip.textContent = '文';
+          chip.textContent = '原';
           chip.addEventListener('mousedown', (e) => e.preventDefault());
           chip.addEventListener('click', (e) => {
             e.preventDefault();
@@ -557,8 +578,8 @@ interface PanelState {
         }
         chip.classList.toggle('on', settings.xComposer.keepOriginal);
         chip.title = settings.xComposer.keepOriginal
-          ? '保持原文已开启：点发送将直接发中文'
-          : '点亮后可直接发送中文，不弹出英译 5 选';
+          ? '保持原文已开启：点发送将直接发原语言'
+          : '点亮后可直接发送原语言，不弹出 5 选面板';
       }
     });
   }
@@ -578,29 +599,35 @@ interface PanelState {
       if (st) closePanel(st);
       return;
     }
-    if (isReply && settings.xComposer.replyLang === 'follow') {
-      const target = replyTargetTweetText(comp);
-      if (target && hasChineseDraft(target.innerText || '')) {
-        const st = panelStates.get(comp);
-        if (st) closePanel(st);
-        showToast('对方是中文推文，按中文原样回复', 2000);
-        return;
-      }
-    }
 
+    const targetLang = settings.xComposer.composeTargetLang;
     const st = panelStates.get(comp);
     const targetEd = editorsIn(comp).find((ed) => {
       const txt = editorText(ed);
-      if (!hasChineseDraft(txt)) return false;
+      if (!shouldAutoSuggestCompose(txt, targetLang)) return false;
       const chosen = (ed as HTMLElement & { __plChosen?: string }).__plChosen;
       if (chosen && norm(txt) === chosen) return false;
-      if (st && st.ed === ed && st.selectedIdx >= 0 && !hasChineseDraft(txt)) return false;
+      if (st && st.ed === ed && st.selectedIdx >= 0 && !shouldAutoSuggestCompose(txt, targetLang)) return false;
       return true;
     });
     if (!targetEd) {
       if (st) closePanel(st);
       return;
     }
+
+    if (isReply && settings.xComposer.replyLang === 'follow') {
+      const target = replyTargetTweetText(comp);
+      if (target) {
+        const replyScript = detectDominantScript(target.innerText || '');
+        const draftScript = detectDominantScript(editorText(targetEd));
+        if (replyScript !== 'unknown' && replyScript === draftScript) {
+          if (st) closePanel(st);
+          showToast('与对方推文同语种，按原样直接回复', 2000);
+          return;
+        }
+      }
+    }
+
     e.preventDefault();
     e.stopImmediatePropagation();
     void openComposePanel(comp, targetEd, true);

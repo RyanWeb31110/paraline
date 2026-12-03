@@ -1,3 +1,4 @@
+import { isSupportedLang } from './languages';
 import { DEFAULT_DIRECTIONS, normalizeDirections } from './prompts';
 import { createDefaultProfiles, normalizeProfile, resolveProfile } from './providers';
 import type { AppSettings, ModelProfile, SceneKey } from './types';
@@ -40,6 +41,8 @@ export function getDefaultSettings(): AppSettings {
       showNotes: true,
       keepOriginal: false,
       replyLang: 'follow',
+      composeTargetLang: 'en',
+      noteLang: 'zh-CN',
       directions: DEFAULT_DIRECTIONS.map((d) => ({ ...d })),
     },
   };
@@ -57,8 +60,12 @@ export function normalizeSettings(raw?: Partial<AppSettings> | null): AppSetting
     ? (raw.activeProfileId as string)
     : profiles[0].id;
 
+  const rawReplyLang = (raw.xComposer as { replyLang?: string } | undefined)?.replyLang;
+  const replyLang: 'follow' | 'always-target' =
+    rawReplyLang === 'always-target' || rawReplyLang === 'always-en' ? 'always-target' : 'follow';
+
   return {
-    targetLang: raw.targetLang || def.targetLang,
+    targetLang: isSupportedLang(raw.targetLang) ? raw.targetLang : def.targetLang,
     fallbackToGoogle: raw.fallbackToGoogle ?? def.fallbackToGoogle,
     cacheEnabled: raw.cacheEnabled ?? def.cacheEnabled,
     profiles,
@@ -82,6 +89,11 @@ export function normalizeSettings(raw?: Partial<AppSettings> | null): AppSetting
     xComposer: {
       ...def.xComposer,
       ...(raw.xComposer || {}),
+      replyLang,
+      composeTargetLang: isSupportedLang(raw.xComposer?.composeTargetLang)
+        ? raw.xComposer!.composeTargetLang
+        : def.xComposer.composeTargetLang,
+      noteLang: isSupportedLang(raw.xComposer?.noteLang) ? raw.xComposer!.noteLang : def.xComposer.noteLang,
       directions: normalizeDirections(raw.xComposer?.directions),
     },
   };

@@ -123,7 +123,7 @@ export function FloatingWidget({
               </button>
               {universalComposeEnabled && (
                 <button type="button" class="pl-item pl-item-accent" onClick={onOpenCompose}>
-                  ✦ 全网英译 5 选 (Alt+E)
+                  ✦ 全语种 5 选写作 (Alt+E)
                 </button>
               )}
               <button

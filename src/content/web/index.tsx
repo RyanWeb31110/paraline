@@ -53,6 +53,7 @@ declare global {
           enabled={settings.web.universalCompose}
           showHintPill={settings.web.universalComposeHint}
           showNotes={settings.xComposer.showNotes}
+          defaultTargetLang={settings.xComposer.composeTargetLang}
           openSignal={composeOpenSignal}
         />
       </>,

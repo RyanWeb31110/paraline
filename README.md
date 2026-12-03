@@ -4,14 +4,15 @@ Open-source **BYOK (Bring Your Own Key) Read & Write Bilingual Extension** for C
 
 ## Why Paraline?
 
-Most translation extensions only focus on **reading**. Paraline pairs full BYOK bilingual reading with a **Site-Aware 5-Direction Native English Composer** built for builders, researchers, and global creators:
+Most translation extensions only focus on **reading**. Paraline pairs **20+ language** BYOK bilingual reading with a **Site-Aware Multilingual 5-Direction Native Composer** built for global builders, researchers, and creators:
 
-1. **Universal Site-Aware 5-Direction English Composer (`Alt+E`)**
-   - **X / Twitter**: Deep Draft.js Fiber bridge, 5 customizable tweet styles (Native Casual / Punchy / Insightful / Witty / Engaging Hook), weighted 280-char counter, optional send interception, and reply-language follow.
+1. **Universal Multilingual 5-Direction Composer (`Alt+E`, 20+ Languages)**
+   - Draft in **any language** and stream 5 native-level variations in **any of 20 target languages** (English, Simplified/Traditional Chinese, Japanese, Korean, Spanish, French, German, Portuguese, Russian, Italian, Arabic, Hindi, Thai, Vietnamese, Indonesian, Turkish, Polish, Dutch, Ukrainian) — switch output language on the fly right inside the panel!
+   - **X / Twitter**: Deep Draft.js Fiber bridge, 5 customizable styles, weighted 280-char counter, optional send interception, and reply-language follow.
    - **GitHub**: Auto-extracts Issue/PR context — Concise Dev, Polite Maintainer, Structured Issue/RFC, Constructive Code Review, Friendly OSS.
    - **Reddit / Hacker News / Product Hunt**: Authentic Native, Sharp & Direct, Show HN Builder (zero marketing fluff), Helpful Breakdown, Discussion Starter.
    - **Gmail / Outlook / LinkedIn**: Warm & Crisp, Executive Brief, Formal & Polished, Friendly Outreach, Polite Pushback.
-   - **Any Website Input**: Press `Alt+E` (or click the Chinese-draft floating hint pill) in any `<textarea>`, `<input>`, or `[contenteditable]` — works seamlessly with React/Vue controlled inputs and rich-text editors.
+   - **Any Website Input**: Press `Alt+E` (or click the floating hint pill) in any `<textarea>`, `<input>`, or `[contenteditable]` — works seamlessly with React/Vue controlled inputs and rich-text editors.
 2. **Web Bilingual Translation (`Alt+T`)** — Viewport lazy-loaded bilingual/replace page translation, Shadow DOM floating dock, selection quick-translate, domain rules, and IndexedDB local cache.
 3. **Video Bilingual Subtitles** — `MAIN`-world subtitle interceptor for YouTube (`timedtext`) and Bilibili (`bcc`) with a fullscreen-safe bilingual overlay.
 4. **PDF Bilingual Reader** — Built-in `PDF.js` split-pane reader supporting local drag-and-drop & online PDF URLs, streaming BYOK paragraph translation, and Markdown export.

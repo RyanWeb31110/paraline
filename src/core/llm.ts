@@ -1,3 +1,4 @@
+import { getLangMeta } from './languages';
 import { makeBatchParser, makeComposeParser } from './parsers';
 import {
   DEFAULT_DIRECTIONS,
@@ -274,6 +275,8 @@ export async function streamComposeVariants(
   draft: string,
   {
     presetId = 'x' as ComposePresetId,
+    targetLang = 'en' as TargetLang,
+    noteLang = 'zh-CN' as TargetLang,
     directions = DEFAULT_DIRECTIONS,
     context = '',
     refinement = '',
@@ -286,6 +289,8 @@ export async function streamComposeVariants(
     firstTokenMs = 15000,
   }: {
     presetId?: ComposePresetId;
+    targetLang?: TargetLang;
+    noteLang?: TargetLang;
     directions?: ComposeDirection[];
     context?: string;
     refinement?: string;
@@ -298,8 +303,8 @@ export async function streamComposeVariants(
     firstTokenMs?: number;
   },
 ): Promise<void> {
-  const system = buildComposeSystem(directions, { showNotes, presetId });
-  const user = buildComposeUser(draft, { context, refinement, regenerate, previous });
+  const system = buildComposeSystem(directions, { showNotes, presetId, targetLang, noteLang });
+  const user = buildComposeUser(draft, { targetLang, context, refinement, regenerate, previous });
   const done = new Set<number>();
 
   const runAttempt = async (extra: Record<string, unknown>, limitMs: number, allowTemp: boolean) => {
@@ -376,7 +381,8 @@ export async function pingProfile(profile: ModelProfile): Promise<{ sample: stri
 }
 
 export async function googleTranslate(text: string, targetLang: TargetLang): Promise<string> {
-  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(targetLang)}&dt=t`;
+  const tl = getLangMeta(targetLang).googleCode;
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tl)}&dt=t`;
   const r = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { COMPOSE_PRESETS } from '@/core/compose-presets';
-import { DEFAULT_DIRECTIONS, LANG_LABELS } from '@/core/prompts';
+import { SUPPORTED_LANGS } from '@/core/languages';
+import { DEFAULT_DIRECTIONS } from '@/core/prompts';
 import { PROVIDERS, isProfileReady, normalizeProfile } from '@/core/providers';
 import { loadSettings, saveSettings } from '@/core/storage';
 import type {
@@ -116,8 +117,8 @@ export function OptionsApp() {
 
   const tabs: Array<{ key: TabKey; label: string; desc: string }> = [
     { key: 'models', label: 'BYOK 模型与路由', desc: '多套 Key 与分场景分配' },
-    { key: 'x', label: '全网英译 5 选', desc: 'X / GitHub / Reddit / 邮件' },
-    { key: 'web', label: '网页翻译与缓存', desc: '样式、自动站点与缓存' },
+    { key: 'x', label: '全语种 5 选写作', desc: '20 语种 · X/GitHub/社区/邮件' },
+    { key: 'web', label: '网页翻译与缓存', desc: '20 语种阅读、样式与缓存' },
     { key: 'media', label: '视频字幕与 PDF', desc: 'YouTube / B站 / PDF 阅读' },
   ];
 
@@ -125,7 +126,7 @@ export function OptionsApp() {
     { key: 'web', label: '网页双语翻译', hint: '推荐速度快、价格低的模型（Gemini Flash / DeepSeek）' },
     { key: 'video', label: '视频双语字幕', hint: '推荐低延迟流式模型' },
     { key: 'pdf', label: 'PDF 双语阅读', hint: '推荐长文本准确度高的模型' },
-    { key: 'xCompose', label: '全网英译 5 选（写作）', hint: '推荐表达最地道的旗舰模型（Claude Sonnet / GPT-4o）' },
+    { key: 'xCompose', label: '全语种 5 选写作', hint: '推荐多语种母语表达最地道的旗舰模型（Claude Sonnet / GPT-4o）' },
   ];
 
   return (
@@ -430,9 +431,9 @@ export function OptionsApp() {
                         void commit({ ...settings, targetLang: (e.target as HTMLSelectElement).value as TargetLang })
                       }
                     >
-                      {(Object.keys(LANG_LABELS) as TargetLang[]).map((k) => (
-                        <option key={k} value={k}>
-                          {LANG_LABELS[k].native}
+                      {SUPPORTED_LANGS.map((l) => (
+                        <option key={l.code} value={l.code}>
+                          {l.native} ({l.enName})
                         </option>
                       ))}
                     </select>
@@ -655,9 +656,9 @@ export function OptionsApp() {
               <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-5">
                 <div class="flex items-center justify-between">
                   <div>
-                    <h2 class="text-base font-bold text-slate-900">全网英译 5 选 · 场景自适应英文写作</h2>
+                    <h2 class="text-base font-bold text-slate-900">全语种 5 选写作 · 场景自适应多语言输出</h2>
                     <p class="text-xs text-slate-500">
-                      在 X、GitHub、Reddit、Hacker News、Gmail、LinkedIn 或任意网页输入框按 Alt+E，自动匹配 5 种母语风格
+                      支持 20 种全球主流语言互写：任意语言输入草稿，在 X、GitHub、Reddit、HN、Gmail 或任意网页按 Alt+E 生成 5 种目标语种母语表达
                     </p>
                   </div>
                   <button
@@ -678,6 +679,55 @@ export function OptionsApp() {
                   >
                     恢复 X 默认 5 方向
                   </button>
+                </div>
+
+                {/* Writing Output Language + Tone Note Language */}
+                <div class="grid grid-cols-2 gap-4">
+                  <label class="block space-y-1">
+                    <span class="text-xs font-semibold text-slate-700">默认写作输出语种（面板内也可随时切换）</span>
+                    <select
+                      class="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-slate-50"
+                      value={settings.xComposer.composeTargetLang}
+                      onChange={(e) =>
+                        void commit({
+                          ...settings,
+                          xComposer: {
+                            ...settings.xComposer,
+                            composeTargetLang: (e.target as HTMLSelectElement).value as TargetLang,
+                          },
+                        })
+                      }
+                    >
+                      {SUPPORTED_LANGS.map((l) => (
+                        <option key={l.code} value={l.code}>
+                          {l.native} ({l.enName})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label class="block space-y-1">
+                    <span class="text-xs font-semibold text-slate-700">语气说明（NOTE）使用语言</span>
+                    <select
+                      class="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-slate-50"
+                      value={settings.xComposer.noteLang}
+                      onChange={(e) =>
+                        void commit({
+                          ...settings,
+                          xComposer: {
+                            ...settings.xComposer,
+                            noteLang: (e.target as HTMLSelectElement).value as TargetLang,
+                          },
+                        })
+                      }
+                    >
+                      {SUPPORTED_LANGS.map((l) => (
+                        <option key={l.code} value={l.code}>
+                          {l.native} ({l.enName})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
                 </div>
 
                 {/* Built-in 5 Site Presets Overview */}
@@ -712,7 +762,7 @@ export function OptionsApp() {
                   </label>
 
                   <label class="flex items-center justify-between text-sm cursor-pointer">
-                    <span>在输入框键入中文时，右上角自动浮现「✦ 英译5选」小气泡</span>
+                    <span>在输入框键入非目标语种文字时，右上角自动浮现「✦ 5选写作」小气泡</span>
                     <input
                       type="checkbox"
                       class="accent-indigo-600 w-4 h-4"
@@ -742,7 +792,7 @@ export function OptionsApp() {
                   </label>
 
                   <label class="flex items-center justify-between text-sm cursor-pointer">
-                    <span>点击发送 / Cmd+Enter 时，检测到中文自动弹出 5 选面板</span>
+                    <span>点击发送 / Cmd+Enter 时，检测到非目标语种草稿自动弹出 5 选面板</span>
                     <input
                       type="checkbox"
                       class="accent-indigo-600 w-4 h-4"
@@ -757,7 +807,7 @@ export function OptionsApp() {
                   </label>
 
                   <label class="flex items-center justify-between text-sm cursor-pointer">
-                    <span>每条候选英文下显示中文语气说明</span>
+                    <span>每条候选结果下方显示语气说明（NOTE）</span>
                     <input
                       type="checkbox"
                       class="accent-indigo-600 w-4 h-4"
@@ -781,13 +831,13 @@ export function OptionsApp() {
                           ...settings,
                           xComposer: {
                             ...settings.xComposer,
-                            replyLang: (e.target as HTMLSelectElement).value as 'follow' | 'always-en',
+                            replyLang: (e.target as HTMLSelectElement).value as 'follow' | 'always-target',
                           },
                         })
                       }
                     >
-                      <option value="follow">跟随对方（对方是中文则直接发中文）</option>
-                      <option value="always-en">一律弹出英译 5 选</option>
+                      <option value="follow">跟随对方（与对方同语种时直接原样发送）</option>
+                      <option value="always-target">一律弹出 5 选写作面板</option>
                     </select>
                   </div>
                 </div>

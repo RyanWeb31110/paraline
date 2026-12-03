@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import * as pdfjsLib from 'pdfjs-dist';
-import { LANG_LABELS } from '@/core/prompts';
+import { SUPPORTED_LANGS } from '@/core/languages';
 import { loadSettings } from '@/core/storage';
 import type { TargetLang } from '@/core/types';
 
@@ -289,9 +289,9 @@ export function PdfViewerApp() {
             value={targetLang}
             onChange={(e) => setTargetLang((e.target as HTMLSelectElement).value as TargetLang)}
           >
-            {(Object.keys(LANG_LABELS) as TargetLang[]).map((k) => (
-              <option key={k} value={k}>
-                {LANG_LABELS[k].native}
+            {SUPPORTED_LANGS.map((l) => (
+              <option key={l.code} value={l.code}>
+                {l.native}
               </option>
             ))}
           </select>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { COMPOSE_PRESETS, detectPresetForHost } from '@/core/compose-presets';
-import { LANG_LABELS } from '@/core/prompts';
+import { SUPPORTED_LANGS } from '@/core/languages';
 import { isProfileReady } from '@/core/providers';
 import { loadSettings, onSettingsChanged, patchSettings } from '@/core/storage';
 import type { AppSettings, DisplayMode, TargetLang } from '@/core/types';
@@ -109,9 +109,9 @@ export function PopupApp() {
               void patchSettings((prev) => ({ ...prev, targetLang }));
             }}
           >
-            {(Object.keys(LANG_LABELS) as TargetLang[]).map((k) => (
-              <option key={k} value={k}>
-                目标：{LANG_LABELS[k].native}
+            {SUPPORTED_LANGS.map((l) => (
+              <option key={l.code} value={l.code}>
+                读：{l.native}
               </option>
             ))}
           </select>
@@ -194,28 +194,33 @@ export function PopupApp() {
         </button>
       </div>
 
-      {/* Universal 5-Direction English Composer (Hero Differentiator) */}
+      {/* Universal 5-Direction Multilingual Composer (Hero Differentiator) */}
       <div class="rounded-2xl bg-gradient-to-br from-indigo-50 to-cyan-50/70 border border-indigo-200/80 p-3.5 space-y-2.5">
-        <div class="flex items-center justify-between">
-          <div>
-            <div class="text-xs font-bold text-indigo-950">✦ 全网英译 5 选 · 读写一体</div>
-            <div class="text-[11px] text-indigo-700/90 mt-0.5">
-              当前场景：{COMPOSE_PRESETS[detectPresetForHost(hostname || '')].label}
+        <div class="flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <div class="text-xs font-bold text-indigo-950">✦ 全语种 5 选写作 · 读写一体</div>
+            <div class="text-[11px] text-indigo-700/90 mt-0.5 truncate">
+              场景：{COMPOSE_PRESETS[detectPresetForHost(hostname || '')].label}
             </div>
           </div>
-          <input
-            type="checkbox"
-            title="开关全网英译 5 选"
-            class="accent-indigo-600 w-4 h-4 cursor-pointer"
-            checked={settings.web.universalCompose}
-            onChange={() =>
+          <select
+            class="text-[11px] rounded-lg border border-indigo-200 bg-white px-2 py-1 text-indigo-900 font-medium shrink-0"
+            title="默认写作输出语种"
+            value={settings.xComposer.composeTargetLang}
+            onChange={(e) => {
+              const composeTargetLang = (e.target as HTMLSelectElement).value as TargetLang;
               void patchSettings((prev) => ({
                 ...prev,
-                web: { ...prev.web, universalCompose: !prev.web.universalCompose },
-                xComposer: { ...prev.xComposer, enabled: !prev.web.universalCompose },
-              }))
-            }
-          />
+                xComposer: { ...prev.xComposer, composeTargetLang },
+              }));
+            }}
+          >
+            {SUPPORTED_LANGS.map((l) => (
+              <option key={l.code} value={l.code}>
+                → {l.native}
+              </option>
+            ))}
+          </select>
         </div>
         <button
           type="button"
@@ -226,7 +231,7 @@ export function PopupApp() {
           }}
           class="w-full py-2 px-3 rounded-xl bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-600 hover:text-white text-xs font-semibold transition cursor-pointer flex items-center justify-between"
         >
-          <span>在当前页面唤起 5 风格英文写作</span>
+          <span>在当前页面唤起 5 风格母语写作</span>
           <span class="opacity-75 font-mono text-[11px]">Alt+E</span>
         </button>
       </div>
