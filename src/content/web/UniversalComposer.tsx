@@ -546,18 +546,18 @@ export function UniversalComposer({
                   }}
                 />
 
-                {profiles.length > 0 && (() => {
-                  const activeProf = profiles.find((p) => p.id === activeProfileId) || profiles[0];
-                  const activeProfLabel = activeProf
-                    ? `${localizeProfileLabel(activeProf, uiLang)}${activeProf.ready ? '' : t('noKeyTag')}`
-                    : '';
+                {(() => {
+                  const readyProfiles = profiles.filter((p) => p.ready);
+                  if (readyProfiles.length === 0) return null;
+                  const activeProf = readyProfiles.find((p) => p.id === activeProfileId) || readyProfiles[0];
+                  const activeProfLabel = activeProf ? localizeProfileLabel(activeProf, uiLang) : '';
                   return (
                     <UniDropdown
-                      value={activeProfileId}
+                      value={activeProf?.id || ''}
                       displayLabel={activeProfLabel}
-                      options={profiles.map((p) => ({
+                      options={readyProfiles.map((p) => ({
                         value: p.id,
-                        label: `${localizeProfileLabel(p, uiLang)}${p.ready ? '' : t('noKeyTag')}`,
+                        label: localizeProfileLabel(p, uiLang),
                       }))}
                       open={openMenu === 'profile'}
                       onToggle={() => setOpenMenu((m) => (m === 'profile' ? null : 'profile'))}

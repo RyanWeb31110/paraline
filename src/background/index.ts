@@ -57,16 +57,22 @@ async function handleMessage(msg: Record<string, unknown>) {
 
   if (msg.type === 'getProfiles') {
     const scene = (msg.scene as SceneKey) || 'xCompose';
+    const readyProfiles = settings.profiles.filter(isProfileReady);
     const preferred = settings.routing[scene] || settings.activeProfileId;
+    const activeProfileId = readyProfiles.some((p) => p.id === preferred)
+      ? preferred
+      : readyProfiles.some((p) => p.id === settings.activeProfileId)
+        ? settings.activeProfileId
+        : readyProfiles[0]?.id || '';
     return {
-      profiles: settings.profiles.map((p) => ({
+      profiles: readyProfiles.map((p) => ({
         id: p.id,
         label: p.label,
         provider: p.provider,
         model: p.model,
-        ready: isProfileReady(p),
+        ready: true,
       })),
-      activeProfileId: settings.profiles.some((p) => p.id === preferred) ? preferred : settings.activeProfileId,
+      activeProfileId,
       directions: settings.xComposer.directions,
       composeTargetLang: settings.xComposer.composeTargetLang,
       noteLang: settings.xComposer.noteLang,

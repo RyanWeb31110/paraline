@@ -178,14 +178,13 @@ export function ComposePanel({
   }));
   const currentLangLabel = `→ ${getLangMeta(targetLang).native}`;
 
-  const profileOptions: DropdownOption[] = profiles.map((p) => ({
+  const readyProfiles = profiles.filter((p) => p.ready);
+  const profileOptions: DropdownOption[] = readyProfiles.map((p) => ({
     value: p.id,
-    label: `${localizeProfileLabel(p, uiLang)}${p.ready ? '' : t('noKeyTag')}`,
+    label: localizeProfileLabel(p, uiLang),
   }));
-  const activeProf = profiles.find((p) => p.id === activeProfileId) || profiles[0];
-  const currentProfLabel = activeProf
-    ? `${localizeProfileLabel(activeProf, uiLang)}${activeProf.ready ? '' : t('noKeyTag')}`
-    : '';
+  const activeProf = readyProfiles.find((p) => p.id === activeProfileId) || readyProfiles[0];
+  const currentProfLabel = activeProf ? localizeProfileLabel(activeProf, uiLang) : '';
 
   return (
     <div
@@ -206,9 +205,9 @@ export function ComposePanel({
             onClose={() => setOpenMenu(null)}
             onSelect={(val) => onChangeTargetLang(val as TargetLang)}
           />
-          {profiles.length > 0 && (
+          {readyProfiles.length > 0 && (
             <PanelDropdown
-              value={activeProfileId}
+              value={activeProf?.id || ''}
               displayLabel={currentProfLabel}
               options={profileOptions}
               open={openMenu === 'profile'}

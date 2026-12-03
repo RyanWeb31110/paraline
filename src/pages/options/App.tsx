@@ -629,29 +629,35 @@ export function OptionsApp() {
                   </div>
 
                   <div class="grid grid-cols-2 gap-3">
-                    {scenes.map((sc) => (
-                      <div key={sc.key} class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2">
-                        <div>
-                          <div class="text-xs font-bold text-slate-800">{sc.label}</div>
-                          <div class="text-[11px] text-slate-500">{sc.hint}</div>
+                    {scenes.map((sc) => {
+                      const readyProfiles = settings.profiles.filter(isProfileReady);
+                      const routeVal = readyProfiles.some((p) => p.id === settings.routing[sc.key])
+                        ? settings.routing[sc.key]
+                        : '';
+                      return (
+                        <div key={sc.key} class="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2">
+                          <div>
+                            <div class="text-xs font-bold text-slate-800">{sc.label}</div>
+                            <div class="text-[11px] text-slate-500">{sc.hint}</div>
+                          </div>
+                          <select
+                            class="w-full text-xs px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
+                            value={routeVal}
+                            onChange={(e) => {
+                              const val = (e.target as HTMLSelectElement).value;
+                              void commit({ ...settings, routing: { ...settings.routing, [sc.key]: val } });
+                            }}
+                          >
+                            <option value="">{t('followDefault')}</option>
+                            {readyProfiles.map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {localizeProfileLabel(p, settings.uiLang)}
+                              </option>
+                            ))}
+                          </select>
                         </div>
-                        <select
-                          class="w-full text-xs px-2.5 py-2 rounded-lg border border-slate-200 bg-white"
-                          value={settings.routing[sc.key]}
-                          onChange={(e) => {
-                            const val = (e.target as HTMLSelectElement).value;
-                            void commit({ ...settings, routing: { ...settings.routing, [sc.key]: val } });
-                          }}
-                        >
-                          <option value="">{t('followDefault')}</option>
-                          {settings.profiles.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {localizeProfileLabel(p, settings.uiLang)}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </section>
               </>

@@ -229,7 +229,7 @@ export function PopupApp() {
         )}
       </div>
 
-      {/* Active BYOK Model Selector */}
+      {/* Active AI Model Selector */}
       <div class="rounded-2xl bg-white border border-slate-200/90 p-3.5 shadow-xs space-y-2.5">
         <div class="flex items-center justify-between text-xs">
           <span class="font-semibold text-slate-700">{t('byokModelTitle')}</span>
@@ -238,21 +238,39 @@ export function PopupApp() {
           </span>
         </div>
 
-        <select
-          class="w-full text-xs rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-slate-800"
-          value={settings.activeProfileId}
-          onChange={(e) => {
-            const activeProfileId = (e.target as HTMLSelectElement).value;
-            updateSettings((prev) => ({ ...prev, activeProfileId }));
-          }}
-        >
-          {settings.profiles.map((p) => (
-            <option key={p.id} value={p.id}>
-              {localizeProfileLabel(p, settings.uiLang)}
-              {isProfileReady(p) ? '' : t('noKeyTag')}
-            </option>
-          ))}
-        </select>
+        {(() => {
+          const readyProfiles = settings.profiles.filter(isProfileReady);
+          if (readyProfiles.length === 0) {
+            return (
+              <button
+                type="button"
+                class="w-full text-xs rounded-lg border border-dashed border-slate-300 bg-slate-50 hover:border-indigo-400 hover:text-indigo-700 px-2.5 py-2 text-slate-600 transition cursor-pointer"
+                onClick={() => void chrome.runtime.openOptionsPage()}
+              >
+                {t('fabSettings')} →
+              </button>
+            );
+          }
+          const activeVal = readyProfiles.some((p) => p.id === settings.activeProfileId)
+            ? settings.activeProfileId
+            : readyProfiles[0].id;
+          return (
+            <select
+              class="w-full text-xs rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-2 text-slate-800"
+              value={activeVal}
+              onChange={(e) => {
+                const activeProfileId = (e.target as HTMLSelectElement).value;
+                updateSettings((prev) => ({ ...prev, activeProfileId }));
+              }}
+            >
+              {readyProfiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {localizeProfileLabel(p, settings.uiLang)}
+                </option>
+              ))}
+            </select>
+          );
+        })()}
       </div>
 
       {/* PDF & Video Switches */}
