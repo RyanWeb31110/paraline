@@ -21,6 +21,7 @@ import {
   resolveProfile,
 } from '@/core/providers';
 import { DEFAULT_SHORTCUTS, formatShortcut, matchesShortcut } from '@/core/shortcuts';
+import { normalizeBilingualStyle, normalizeDisplayMode, normalizeTranslateScope } from '@/core/storage';
 import type { ModelProfile } from '@/core/types';
 
 function sseResponse(events: string[]): Response {
@@ -193,6 +194,14 @@ describe('Paraline streaming parsers', () => {
       'Gemini Flash (Reading)',
     );
     expect(localizeProviderName('custom', '自定义 / Ollama', 'en')).toBe('Custom / Ollama');
+
+    // Legacy visual style migration & new web modes/scopes
+    expect(normalizeBilingualStyle('soft')).toBe('minimal');
+    expect(normalizeBilingualStyle('muted')).toBe('dim');
+    expect(normalizeBilingualStyle('border')).toBe('border');
+    expect(normalizeDisplayMode('replace-hover')).toBe('replace-hover');
+    expect(normalizeDisplayMode('hover')).toBe('hover');
+    expect(normalizeTranslateScope('full')).toBe('full');
   });
 });
 

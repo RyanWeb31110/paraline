@@ -46,8 +46,8 @@ export function ModelCombobox({
     // Show full list when input exactly matches current selected value so user can easily browse & switch
     const isFiltering = q.length > 0 && q !== value.trim().toLowerCase();
     const det = isFiltering ? detectedModels.filter((m) => m.toLowerCase().includes(q)) : detectedModels;
-    const detSet = new Set(det);
-    const recBase = recommendedModels.filter((m) => !detSet.has(m));
+    // Once real models are fetched from the endpoint, hide static recommended presets so users never pick models the channel doesn't support
+    const recBase = detectedModels.length > 0 ? [] : recommendedModels;
     const rec = isFiltering ? recBase.filter((m) => m.toLowerCase().includes(q)) : recBase;
     return {
       filteredDetected: det,

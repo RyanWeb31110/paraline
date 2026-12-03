@@ -4,10 +4,37 @@ import { isSupportedLang } from './languages';
 import { DEFAULT_DIRECTIONS, normalizeDirections } from './prompts';
 import { createDefaultProfiles, normalizeProfile, resolveProfile } from './providers';
 import { DEFAULT_SHORTCUTS, normalizeShortcutBinding } from './shortcuts';
-import type { AppSettings, ComposeDirection, ComposePresetId, ModelProfile, SceneKey } from './types';
+import type {
+  AppSettings,
+  BilingualStyle,
+  ComposeDirection,
+  ComposePresetId,
+  DisplayMode,
+  ModelProfile,
+  SceneKey,
+  SiteWebPref,
+  TranslateScope,
+} from './types';
 
 const STORAGE_KEY = 'paraline_settings_v1';
 const VALID_UI_LANGS = new Set<UiLang>(['auto', 'zh-CN', 'zh-TW', 'en', 'ja', 'ko']);
+const VALID_MODES = new Set<DisplayMode>(['bilingual', 'replace', 'replace-hover', 'hover']);
+const VALID_STYLES = new Set<BilingualStyle>(['minimal', 'border', 'dim', 'underline']);
+const VALID_SCOPES = new Set<TranslateScope>(['smart', 'content', 'full']);
+
+export function normalizeDisplayMode(raw: unknown, fallback: DisplayMode = 'bilingual'): DisplayMode {
+  return typeof raw === 'string' && VALID_MODES.has(raw as DisplayMode) ? (raw as DisplayMode) : fallback;
+}
+
+export function normalizeBilingualStyle(raw: unknown, fallback: BilingualStyle = 'minimal'): BilingualStyle {
+  if (raw === 'soft') return 'minimal';
+  if (raw === 'muted') return 'dim';
+  return typeof raw === 'string' && VALID_STYLES.has(raw as BilingualStyle) ? (raw as BilingualStyle) : fallback;
+}
+
+export function normalizeTranslateScope(raw: unknown, fallback: TranslateScope = 'smart'): TranslateScope {
+  return typeof raw === 'string' && VALID_SCOPES.has(raw as TranslateScope) ? (raw as TranslateScope) : fallback;
+}
 
 export function getDefaultSettings(): AppSettings {
   const profiles = createDefaultProfiles();
@@ -30,13 +57,15 @@ export function getDefaultSettings(): AppSettings {
     },
     web: {
       displayMode: 'bilingual',
-      style: 'soft',
+      style: 'minimal',
+      scope: 'smart',
       showFloatingBall: true,
       selectionTranslate: true,
       universalCompose: true,
       universalComposeHint: true,
       autoDomains: [],
       excludedDomains: [],
+      sitePrefs: {},
     },
     video: {
       enabled: true,
@@ -113,8 +142,27 @@ export function normalizeSettings(raw?: Partial<AppSettings> | null): AppSetting
     web: {
       ...def.web,
       ...(raw.web || {}),
+      displayMode: normalizeDisplayMode(raw.web?.displayMode, def.web.displayMode),
+      style: normalizeBilingualStyle(raw.web?.style, def.web.style),
+      scope: normalizeTranslateScope(raw.web?.scope, def.web.scope),
       autoDomains: Array.isArray(raw.web?.autoDomains) ? raw.web.autoDomains : def.web.autoDomains,
       excludedDomains: Array.isArray(raw.web?.excludedDomains) ? raw.web.excludedDomains : def.web.excludedDomains,
+      sitePrefs:
+        raw.web?.sitePrefs && typeof raw.web.sitePrefs === 'object'
+          ? Object.fromEntries(
+              Object.entries(raw.web.sitePrefs).map(([host, pref]) => {
+                const p = (pref || {}) as SiteWebPref;
+                return [
+                  host,
+                  {
+                    ...(p.displayMode ? { displayMode: normalizeDisplayMode(p.displayMode) } : {}),
+                    ...(p.style ? { style: normalizeBilingualStyle(p.style) } : {}),
+                    ...(p.scope ? { scope: normalizeTranslateScope(p.scope) } : {}),
+                  },
+                ];
+              }),
+            )
+          : {},
     },
     video: {
       ...def.video,

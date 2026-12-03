@@ -37,6 +37,7 @@ import type {
   ProviderId,
   SceneKey,
   TargetLang,
+  TranslateScope,
   UiLang,
 } from '@/core/types';
 import { ModelCombobox } from './ModelCombobox';
@@ -153,7 +154,11 @@ export function OptionsApp() {
         const models = Array.isArray(res.models) ? res.models : [];
         setDetectedModels((prev) => ({ ...prev, [profile.id]: models }));
         const nextProto = res.apiType;
-        const nextModel = !profile.model.trim() && models.length > 0 ? models[0] : profile.model;
+        // If the channel returned real models and current model isn't in that list, auto-select the first available model
+        const nextModel =
+          models.length > 0 && (!profile.model.trim() || !models.includes(profile.model.trim()))
+            ? models[0]
+            : profile.model;
 
         if (nextProto !== profile.apiType || nextModel !== profile.model) {
           updateProfile(profile.id, { apiType: nextProto, model: nextModel });
@@ -725,12 +730,12 @@ export function OptionsApp() {
                 <section class="bg-white rounded-2xl border border-slate-200 p-5 space-y-5">
                   <h2 class="text-base font-bold text-slate-900">{t('webHeading')}</h2>
 
-                  <div class="grid grid-cols-3 gap-4 items-end">
-                    <label class="block space-y-1">
+                  <div class="grid grid-cols-2 gap-4 items-end">
+                    <label class="flex flex-col justify-end gap-1.5">
                       <span class="text-xs font-semibold text-slate-700">{t('defaultReadLang')}</span>
                       <select
                         value={settings.targetLang}
-                        class="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-slate-50"
+                        class="w-full h-9 text-xs px-3 rounded-lg border border-slate-200 bg-slate-50"
                         onChange={(e) =>
                           void commit({ ...settings, targetLang: (e.target as HTMLSelectElement).value as TargetLang })
                         }
@@ -743,11 +748,11 @@ export function OptionsApp() {
                       </select>
                     </label>
 
-                    <label class="block space-y-1">
+                    <label class="flex flex-col justify-end gap-1.5">
                       <span class="text-xs font-semibold text-slate-700">{t('displayMode')}</span>
                       <select
                         value={settings.web.displayMode}
-                        class="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-slate-50"
+                        class="w-full h-9 text-xs px-3 rounded-lg border border-slate-200 bg-slate-50"
                         onChange={(e) =>
                           void commit({
                             ...settings,
@@ -757,14 +762,16 @@ export function OptionsApp() {
                       >
                         <option value="bilingual">{t('displayBilingual')}</option>
                         <option value="replace">{t('displayReplace')}</option>
+                        <option value="replace-hover">{t('displayReplaceHover')}</option>
+                        <option value="hover">{t('displayHover')}</option>
                       </select>
                     </label>
 
-                    <label class="block space-y-1">
+                    <label class="flex flex-col justify-end gap-1.5">
                       <span class="text-xs font-semibold text-slate-700">{t('transStyle')}</span>
                       <select
                         value={settings.web.style}
-                        class="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-slate-50"
+                        class="w-full h-9 text-xs px-3 rounded-lg border border-slate-200 bg-slate-50"
                         onChange={(e) =>
                           void commit({
                             ...settings,
@@ -772,10 +779,28 @@ export function OptionsApp() {
                           })
                         }
                       >
-                        <option value="soft">{t('styleSoft')}</option>
+                        <option value="minimal">{t('styleSoft')}</option>
                         <option value="border">{t('styleBorder')}</option>
+                        <option value="dim">{t('styleMuted')}</option>
                         <option value="underline">{t('styleUnderline')}</option>
-                        <option value="muted">{t('styleMuted')}</option>
+                      </select>
+                    </label>
+
+                    <label class="flex flex-col justify-end gap-1.5">
+                      <span class="text-xs font-semibold text-slate-700">{t('translateScopeLabel')}</span>
+                      <select
+                        value={settings.web.scope}
+                        class="w-full h-9 text-xs px-3 rounded-lg border border-slate-200 bg-slate-50"
+                        onChange={(e) =>
+                          void commit({
+                            ...settings,
+                            web: { ...settings.web, scope: (e.target as HTMLSelectElement).value as TranslateScope },
+                          })
+                        }
+                      >
+                        <option value="smart">{t('scopeSmart')}</option>
+                        <option value="content">{t('scopeContent')}</option>
+                        <option value="full">{t('scopeFull')}</option>
                       </select>
                     </label>
                   </div>

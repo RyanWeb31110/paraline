@@ -8,9 +8,16 @@ export type ProviderId = 'claude' | 'openai' | 'gemini' | 'deepseek' | 'openrout
 export type ApiType = 'anthropic' | 'openai' | 'gemini';
 export type TranslationDomain = 'web' | 'subtitle' | 'pdf';
 export type SceneKey = 'web' | 'video' | 'pdf' | 'xCompose';
-export type DisplayMode = 'bilingual' | 'replace';
-export type BilingualStyle = 'soft' | 'border' | 'underline' | 'muted';
+export type DisplayMode = 'bilingual' | 'replace' | 'replace-hover' | 'hover';
+export type BilingualStyle = 'minimal' | 'border' | 'dim' | 'underline';
+export type TranslateScope = 'smart' | 'content' | 'full';
 export type ComposePresetId = 'x' | 'github' | 'community' | 'email' | 'general';
+
+export interface SiteWebPref {
+  displayMode?: DisplayMode;
+  style?: BilingualStyle;
+  scope?: TranslateScope;
+}
 
 export interface ModelProfile {
   id: string;
@@ -40,12 +47,14 @@ export interface SceneRouting {
 export interface WebSettings {
   displayMode: DisplayMode;
   style: BilingualStyle;
+  scope: TranslateScope;
   showFloatingBall: boolean;
   selectionTranslate: boolean;
   universalCompose: boolean;
   universalComposeHint: boolean;
   autoDomains: string[];
   excludedDomains: string[];
+  sitePrefs: Record<string, SiteWebPref>;
 }
 
 export interface VideoSettings {

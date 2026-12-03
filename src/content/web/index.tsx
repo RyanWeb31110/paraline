@@ -1,10 +1,10 @@
 import { render } from 'preact';
 import { formatShortcut, matchesShortcut } from '@/core/shortcuts';
 import { loadSettings, onSettingsChanged, patchSettings } from '@/core/storage';
-import type { AppSettings, DisplayMode } from '@/core/types';
+import type { AppSettings, BilingualStyle, DisplayMode, TranslateScope } from '@/core/types';
 import { FLOATING_WIDGET_CSS, FloatingWidget } from './FloatingWidget';
 import { UNIVERSAL_COMPOSER_CSS, UniversalComposer } from './UniversalComposer';
-import { WebPageTranslator } from './translator';
+import { type HoverOriginalInfo, type WebEffectivePrefs, WebPageTranslator } from './translator';
 
 declare global {
   interface Window {
@@ -18,34 +18,98 @@ declare global {
 
   let settings: AppSettings = await loadSettings();
   let composeOpenSignal = 0;
+  let hoverOriginal: HoverOriginalInfo | null = null;
   const host = location.hostname.toLowerCase();
+
+  const resolvePrefs = (s: AppSettings): WebEffectivePrefs => {
+    const sp = host ? s.web.sitePrefs?.[host] : undefined;
+    return {
+      displayMode: sp?.displayMode || s.web.displayMode,
+      style: sp?.style || s.web.style,
+      scope: sp?.scope || s.web.scope,
+    };
+  };
+
+  let effectivePrefs = resolvePrefs(settings);
 
   const rootEl = document.createElement('div');
   rootEl.id = 'paraline-web-root';
   rootEl.setAttribute('data-paraline-ignore', '1');
   const shadow = rootEl.attachShadow({ mode: 'open' });
-  const style = document.createElement('style');
-  style.textContent = `${FLOATING_WIDGET_CSS}\n${UNIVERSAL_COMPOSER_CSS}`;
+  const styleEl = document.createElement('style');
+  styleEl.textContent = `${FLOATING_WIDGET_CSS}\n${UNIVERSAL_COMPOSER_CSS}`;
   const mountPoint = document.createElement('div');
-  shadow.append(style, mountPoint);
+  shadow.append(styleEl, mountPoint);
   document.documentElement.appendChild(rootEl);
+
+  const applyPrefChange = (patch: Partial<WebEffectivePrefs>) => {
+    const isSitePinned = Boolean(host && settings.web.sitePrefs?.[host]);
+    const nextPrefs: WebEffectivePrefs = { ...effectivePrefs, ...patch };
+    effectivePrefs = nextPrefs;
+    translator.updateConfig(settings, nextPrefs);
+    rerender();
+
+    if (isSitePinned && host) {
+      void patchSettings((prev) => ({
+        ...prev,
+        web: {
+          ...prev.web,
+          sitePrefs: {
+            ...prev.web.sitePrefs,
+            [host]: nextPrefs,
+          },
+        },
+      }));
+    } else {
+      void patchSettings((prev) => ({
+        ...prev,
+        web: {
+          ...prev.web,
+          ...(patch.displayMode ? { displayMode: patch.displayMode } : {}),
+          ...(patch.style ? { style: patch.style } : {}),
+          ...(patch.scope ? { scope: patch.scope } : {}),
+        },
+      }));
+    }
+  };
+
+  const toggleRememberSite = () => {
+    if (!host) return;
+    const isPinned = Boolean(settings.web.sitePrefs?.[host]);
+    void patchSettings((prev) => {
+      const nextMap = { ...prev.web.sitePrefs };
+      if (isPinned) delete nextMap[host];
+      else nextMap[host] = { ...effectivePrefs };
+      return { ...prev, web: { ...prev.web, sitePrefs: nextMap } };
+    });
+  };
 
   const rerender = () => {
     render(
       <>
         <FloatingWidget
           uiLang={settings.uiLang}
+          hostname={host}
           active={translator.isActive()}
-          displayMode={settings.web.displayMode}
+          displayMode={effectivePrefs.displayMode}
+          style={effectivePrefs.style}
+          scope={effectivePrefs.scope}
+          rememberedForSite={Boolean(host && settings.web.sitePrefs?.[host])}
           showFloatingBall={settings.web.showFloatingBall}
           selectionEnabled={settings.web.selectionTranslate}
           universalComposeEnabled={settings.web.universalCompose}
           toggleShortcutLabel={formatShortcut(settings.shortcuts.toggleWeb)}
           composeShortcutLabel={formatShortcut(settings.shortcuts.openCompose)}
-          onToggleTranslate={() => translator.toggle()}
-          onSwitchDisplayMode={(mode: DisplayMode) => {
-            void patchSettings((prev) => ({ ...prev, web: { ...prev.web, displayMode: mode } }));
+          hoverOriginal={hoverOriginal}
+          onDismissHoverOriginal={() => {
+            hoverOriginal = null;
+            rerender();
           }}
+          onToggleTranslate={() => translator.toggle()}
+          onSwitchDisplayMode={(displayMode: DisplayMode) => applyPrefChange({ displayMode })}
+          onSwitchStyle={(style: BilingualStyle) => applyPrefChange({ style })}
+          onSwitchScope={(scope: TranslateScope) => applyPrefChange({ scope })}
+          onToggleRememberSite={toggleRememberSite}
           onOpenCompose={() => {
             composeOpenSignal++;
             rerender();
@@ -67,10 +131,16 @@ declare global {
     );
   };
 
-  const translator = new WebPageTranslator(settings, () => rerender());
+  const translator = new WebPageTranslator(settings, effectivePrefs, {
+    onStateChange: () => rerender(),
+    onHoverOriginal: (info) => {
+      hoverOriginal = info;
+      rerender();
+    },
+  });
   rerender();
 
-  // In-page custom shortcut for Web Page Translate (supports Mac ⌥T / ⌘⇧T and any recorded combo)
+  // In-page custom shortcut for Web Page Translate
   let lastToggleTs = 0;
   const triggerToggleDebounced = () => {
     const now = Date.now();
@@ -99,7 +169,8 @@ declare global {
 
   onSettingsChanged((next) => {
     settings = next;
-    translator.updateSettings(next);
+    effectivePrefs = resolvePrefs(next);
+    translator.updateConfig(next, effectivePrefs);
     rerender();
   });
 

@@ -216,6 +216,8 @@ export function PopupApp() {
           >
             <option value="bilingual">{t('displayBilingual')}</option>
             <option value="replace">{t('displayReplace')}</option>
+            <option value="replace-hover">{t('displayReplaceHover')}</option>
+            <option value="hover">{t('displayHover')}</option>
           </select>
         </div>
 
