@@ -32,6 +32,7 @@ import type {
   AppSettings,
   BilingualStyle,
   ComposePresetId,
+  ComposeSiteScope,
   DisplayMode,
   ModelProfile,
   ProviderId,
@@ -1192,6 +1193,89 @@ export function OptionsApp() {
                       }
                     />
                   </label>
+
+                  {settings.web.universalCompose && settings.web.universalComposeHint && (
+                    <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="text-xs font-semibold text-slate-700">{t('composeScopeLabel')}</span>
+                        <div class="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 gap-0.5">
+                          {(
+                            [
+                              ['x-only', t('composeScopeXOnly')],
+                              ['whitelist', t('composeScopeWhitelist')],
+                              ['all', t('composeScopeAll')],
+                            ] as Array<[ComposeSiteScope, string]>
+                          ).map(([id, label]) => (
+                            <button
+                              key={id}
+                              type="button"
+                              class={`px-2.5 py-1 rounded-md text-xs font-medium transition cursor-pointer ${
+                                settings.web.composeScope === id
+                                  ? 'bg-indigo-600 text-white shadow-xs'
+                                  : 'text-slate-600 hover:bg-slate-100'
+                              }`}
+                              onClick={() =>
+                                void commit({
+                                  ...settings,
+                                  web: { ...settings.web, composeScope: id },
+                                })
+                              }
+                            >
+                              {label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {settings.web.composeScope === 'whitelist' && (
+                        <label class="block space-y-1">
+                          <span class="text-[11px] font-medium text-slate-600">{t('composeWhitelistLabel')}</span>
+                          <textarea
+                            rows={4}
+                            class="w-full text-xs font-mono p-2.5 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-indigo-500"
+                            placeholder="github.com&#10;reddit.com&#10;mail.google.com"
+                            value={settings.web.composeWhitelist.join('\n')}
+                            onBlur={(e) => {
+                              const list = (e.target as HTMLTextAreaElement).value
+                                .split(/\r?\n/)
+                                .map((s) => s.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, ''))
+                                .filter(Boolean);
+                              void commit({
+                                ...settings,
+                                web: { ...settings.web, composeWhitelist: [...new Set(list)] },
+                              });
+                            }}
+                          />
+                        </label>
+                      )}
+
+                      {settings.web.composeScope === 'all' && (
+                        <label class="block space-y-1">
+                          <span class="text-[11px] font-medium text-slate-600">{t('composeBlocklistLabel')}</span>
+                          <textarea
+                            rows={3}
+                            class="w-full text-xs font-mono p-2.5 rounded-lg border border-slate-200 bg-white focus:outline-none focus:border-indigo-500"
+                            placeholder="localhost&#10;example.com"
+                            value={settings.web.composeBlocklist.join('\n')}
+                            onBlur={(e) => {
+                              const list = (e.target as HTMLTextAreaElement).value
+                                .split(/\r?\n/)
+                                .map((s) => s.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, ''))
+                                .filter(Boolean);
+                              void commit({
+                                ...settings,
+                                web: { ...settings.web, composeBlocklist: [...new Set(list)] },
+                              });
+                            }}
+                          />
+                        </label>
+                      )}
+
+                      <div class="text-[11px] text-slate-500">
+                        {t('composeScopeManualTip', { key: composeKeyLabel })}
+                      </div>
+                    </div>
+                  )}
 
                   <label class="flex items-center justify-between text-sm cursor-pointer">
                     <span>{t('enableXCompose')}</span>

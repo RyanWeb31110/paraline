@@ -9,11 +9,13 @@ import type {
   BilingualStyle,
   ComposeDirection,
   ComposePresetId,
+  ComposeSiteScope,
   DisplayMode,
   ModelProfile,
   SceneKey,
   SiteWebPref,
   TranslateScope,
+  WebSettings,
 } from './types';
 
 const STORAGE_KEY = 'paraline_settings_v1';
@@ -21,6 +23,42 @@ const VALID_UI_LANGS = new Set<UiLang>(['auto', 'zh-CN', 'zh-TW', 'en', 'ja', 'k
 const VALID_MODES = new Set<DisplayMode>(['bilingual', 'replace', 'replace-hover', 'hover']);
 const VALID_STYLES = new Set<BilingualStyle>(['minimal', 'border', 'dim', 'underline']);
 const VALID_SCOPES = new Set<TranslateScope>(['smart', 'content', 'full']);
+const VALID_COMPOSE_SCOPES = new Set<ComposeSiteScope>(['x-only', 'whitelist', 'all']);
+
+export const DEFAULT_COMPOSE_WHITELIST: string[] = [
+  'x.com',
+  'twitter.com',
+  'github.com',
+  'reddit.com',
+  'news.ycombinator.com',
+  'producthunt.com',
+  'mail.google.com',
+  'outlook.live.com',
+  'linkedin.com',
+];
+
+export function matchesDomainList(hostname: string, domains: string[]): boolean {
+  const host = String(hostname || '').trim().toLowerCase();
+  if (!host || !Array.isArray(domains) || domains.length === 0) return false;
+  return domains.some((raw) => {
+    const d = String(raw || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '');
+    if (!d) return false;
+    return host === d || host.endsWith('.' + d);
+  });
+}
+
+export function isHostAllowedForComposeHint(
+  hostname: string,
+  web: Pick<WebSettings, 'universalCompose' | 'universalComposeHint' | 'composeScope' | 'composeWhitelist' | 'composeBlocklist'>,
+): boolean {
+  if (!web.universalCompose || !web.universalComposeHint) return false;
+  if (web.composeScope === 'x-only') return false;
+  if (matchesDomainList(hostname, web.composeBlocklist)) return false;
+  if (web.composeScope === 'whitelist') {
+    return matchesDomainList(hostname, web.composeWhitelist);
+  }
+  return true;
+}
 
 export function normalizeDisplayMode(raw: unknown, fallback: DisplayMode = 'bilingual'): DisplayMode {
   return typeof raw === 'string' && VALID_MODES.has(raw as DisplayMode) ? (raw as DisplayMode) : fallback;
@@ -63,6 +101,9 @@ export function getDefaultSettings(): AppSettings {
       selectionTranslate: true,
       universalCompose: true,
       universalComposeHint: true,
+      composeScope: 'whitelist',
+      composeWhitelist: [...DEFAULT_COMPOSE_WHITELIST],
+      composeBlocklist: [],
       autoDomains: [],
       excludedDomains: [],
       sitePrefs: {},
@@ -147,6 +188,16 @@ export function normalizeSettings(raw?: Partial<AppSettings> | null): AppSetting
       displayMode: normalizeDisplayMode(raw.web?.displayMode, def.web.displayMode),
       style: normalizeBilingualStyle(raw.web?.style, def.web.style),
       scope: normalizeTranslateScope(raw.web?.scope, def.web.scope),
+      composeScope:
+        typeof raw.web?.composeScope === 'string' && VALID_COMPOSE_SCOPES.has(raw.web.composeScope as ComposeSiteScope)
+          ? (raw.web.composeScope as ComposeSiteScope)
+          : def.web.composeScope,
+      composeWhitelist: Array.isArray(raw.web?.composeWhitelist)
+        ? raw.web.composeWhitelist.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean)
+        : def.web.composeWhitelist,
+      composeBlocklist: Array.isArray(raw.web?.composeBlocklist)
+        ? raw.web.composeBlocklist.map((s) => String(s || '').trim().toLowerCase()).filter(Boolean)
+        : def.web.composeBlocklist,
       autoDomains: Array.isArray(raw.web?.autoDomains) ? raw.web.autoDomains : def.web.autoDomains,
       excludedDomains: Array.isArray(raw.web?.excludedDomains) ? raw.web.excludedDomains : def.web.excludedDomains,
       sitePrefs:

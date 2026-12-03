@@ -12,6 +12,7 @@ export type DisplayMode = 'bilingual' | 'replace' | 'replace-hover' | 'hover';
 export type BilingualStyle = 'minimal' | 'border' | 'dim' | 'underline';
 export type TranslateScope = 'smart' | 'content' | 'full';
 export type ComposePresetId = 'x' | 'github' | 'community' | 'email' | 'general';
+export type ComposeSiteScope = 'x-only' | 'whitelist' | 'all';
 
 export interface SiteWebPref {
   displayMode?: DisplayMode;
@@ -59,6 +60,9 @@ export interface WebSettings {
   selectionTranslate: boolean;
   universalCompose: boolean;
   universalComposeHint: boolean;
+  composeScope: ComposeSiteScope;
+  composeWhitelist: string[];
+  composeBlocklist: string[];
   autoDomains: string[];
   excludedDomains: string[];
   sitePrefs: Record<string, SiteWebPref>;

@@ -1,6 +1,6 @@
 import { render } from 'preact';
 import { formatShortcut, matchesShortcut } from '@/core/shortcuts';
-import { loadSettings, onSettingsChanged, patchSettings } from '@/core/storage';
+import { isHostAllowedForComposeHint, loadSettings, onSettingsChanged, patchSettings } from '@/core/storage';
 import type { AppSettings, BilingualStyle, DisplayMode, TranslateScope } from '@/core/types';
 import { FLOATING_WIDGET_CSS, FloatingWidget } from './FloatingWidget';
 import { UNIVERSAL_COMPOSER_CSS, UniversalComposer } from './UniversalComposer';
@@ -145,12 +145,26 @@ declare global {
         />
         <UniversalComposer
           uiLang={settings.uiLang}
+          hostname={host}
           enabled={settings.web.universalCompose}
-          showHintPill={settings.web.universalComposeHint}
+          showHintPill={isHostAllowedForComposeHint(host, settings.web)}
           showNotes={settings.xComposer.showNotes}
           defaultTargetLang={settings.xComposer.composeTargetLang}
           openShortcut={settings.shortcuts.openCompose}
           openSignal={composeOpenSignal}
+          onMuteHintForSite={() => {
+            if (!host) return;
+            void patchSettings((prev) => ({
+              ...prev,
+              web: {
+                ...prev.web,
+                composeWhitelist: prev.web.composeWhitelist.filter(
+                  (d) => !(host === d.toLowerCase() || host.endsWith('.' + d.toLowerCase())),
+                ),
+                composeBlocklist: [...new Set([...prev.web.composeBlocklist, host])],
+              },
+            }));
+          }}
         />
       </>,
       mountPoint,

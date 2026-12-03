@@ -26,17 +26,20 @@ interface ProfileSummary {
 
 export interface UniversalComposerProps {
   uiLang: UiLang;
+  hostname: string;
   enabled: boolean;
   showHintPill: boolean;
   showNotes: boolean;
   defaultTargetLang: TargetLang;
   openShortcut: ShortcutBinding | null;
   openSignal: number;
+  onMuteHintForSite?: () => void;
 }
 
 type EditableEl = HTMLTextAreaElement | HTMLInputElement | HTMLElement;
 
 const TEXT_INPUT_TYPES = new Set(['text', 'search', 'email', 'url', '']);
+const SEARCH_FIELD_RE = /\b(search|filter|find|lookup|query|keyword)\b|搜索|筛选|查找|检索|过滤/i;
 
 function isEditableElement(el: Element | null): el is EditableEl {
   if (!el || !(el instanceof HTMLElement)) return false;
@@ -47,6 +50,30 @@ function isEditableElement(el: Element | null): el is EditableEl {
   }
   if (el.isContentEditable) return true;
   return false;
+}
+
+/**
+ * Strict predicate for the automatic floating "✦ 5-Style" hint pill:
+ * only multiline prose editors (<textarea> & contenteditable), never single-line inputs or search/filter boxes.
+ */
+function isAutoHintWritingTarget(el: EditableEl): boolean {
+  if (el instanceof HTMLInputElement) return false;
+  if (!(el instanceof HTMLTextAreaElement) && !el.isContentEditable) return false;
+
+  const role = (el.getAttribute('role') || '').toLowerCase();
+  if (role === 'searchbox' || role === 'combobox') return false;
+  if ((el.getAttribute('aria-autocomplete') || '').toLowerCase() === 'list') return false;
+  if (el.closest('[role="search"]')) return false;
+
+  const meta = [
+    el.getAttribute('placeholder') || '',
+    el.getAttribute('aria-label') || '',
+    el.getAttribute('name') || '',
+    el.id || '',
+  ].join(' ');
+  if (meta && SEARCH_FIELD_RE.test(meta)) return false;
+
+  return true;
 }
 
 function readEditableText(el: EditableEl): string {
@@ -201,12 +228,14 @@ function UniDropdown({
 
 export function UniversalComposer({
   uiLang,
+  hostname,
   enabled,
   showHintPill,
   showNotes,
   defaultTargetLang,
   openShortcut,
   openSignal,
+  onMuteHintForSite,
 }: UniversalComposerProps) {
   const t = createTranslator(uiLang);
   const resolvedLang = resolveUiLang(uiLang);
@@ -406,23 +435,23 @@ export function UniversalComposer({
     }
 
     const updateHint = (el: EditableEl | null) => {
-      if (!showHintPill || !el || !el.isConnected) {
+      if (!showHintPill || !el || !el.isConnected || !isAutoHintWritingTarget(el)) {
         setHintRect(null);
         return;
       }
-      const txt = readEditableText(el);
-      if (!shouldAutoSuggestCompose(txt, targetLang)) {
+      const txt = readEditableText(el).trim();
+      if (txt.length < 4 || !shouldAutoSuggestCompose(txt, targetLang)) {
         setHintRect(null);
         return;
       }
       const r = el.getBoundingClientRect();
-      if (r.width < 120 || r.height < 26) {
+      if (r.width < 140 || r.height < 28) {
         setHintRect(null);
         return;
       }
       setHintRect({
         top: Math.max(8, r.top - 30),
-        left: Math.min(window.innerWidth - 116, Math.max(8, r.right - 104)),
+        left: Math.min(window.innerWidth - 134, Math.max(8, r.right - 122)),
       });
     };
 
@@ -473,16 +502,35 @@ export function UniversalComposer({
   return (
     <div class="plu-root">
       {!open && hintRect && (
-        <button
-          type="button"
-          class="plu-hint-pill"
+        <div
+          class="plu-hint-wrap"
           style={{ top: `${hintRect.top}px`, left: `${hintRect.left}px` }}
-          title={`Paraline → ${langMeta.native}${shortcutLabel ? ` (${shortcutLabel})` : ''}`}
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => void openForCurrentTarget(false)}
         >
-          {t('composePill')}
-        </button>
+          <button
+            type="button"
+            class="plu-hint-pill"
+            title={`Paraline → ${langMeta.native}${shortcutLabel ? ` (${shortcutLabel})` : ''}`}
+            onClick={() => void openForCurrentTarget(false)}
+          >
+            {t('composePill')}
+          </button>
+          {onMuteHintForSite && hostname && (
+            <button
+              type="button"
+              class="plu-hint-mute"
+              title={t('composeMuteSiteTitle', { host: hostname })}
+              aria-label={t('composeMuteSiteTitle', { host: hostname })}
+              onClick={(e) => {
+                e.stopPropagation();
+                setHintRect(null);
+                onMuteHintForSite();
+              }}
+            >
+              ×
+            </button>
+          )}
+        </div>
       )}
 
       {open && (
@@ -804,22 +852,57 @@ export const UNIVERSAL_COMPOSER_CSS = `
     all: initial;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
   }
-  .plu-hint-pill {
+  .plu-hint-wrap {
     position: fixed;
     z-index: 2147483642;
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #4f46e5, #06b6d4);
+    box-shadow: 0 6px 18px rgba(79, 70, 229, 0.35);
+    transition: transform 0.12s ease;
+  }
+  .plu-hint-wrap:hover {
+    transform: translateY(-1px);
+  }
+  .plu-hint-pill {
     padding: 4px 10px;
     border-radius: 999px;
     border: none;
-    background: linear-gradient(135deg, #4f46e5, #06b6d4);
+    background: transparent;
     color: #ffffff;
     font-size: 12px;
     font-weight: 700;
     cursor: pointer;
-    box-shadow: 0 6px 18px rgba(79, 70, 229, 0.35);
-    transition: transform 0.12s ease;
+    line-height: 1.3;
   }
-  .plu-hint-pill:hover {
-    transform: translateY(-1px);
+  .plu-hint-mute {
+    width: 0;
+    padding: 0;
+    margin: 0;
+    overflow: hidden;
+    opacity: 0;
+    border: none;
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+    border-radius: 999px;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: width 0.14s ease, margin 0.14s ease, opacity 0.14s ease, background 0.12s ease;
+  }
+  .plu-hint-wrap:hover .plu-hint-mute {
+    width: 18px;
+    height: 18px;
+    margin-right: 4px;
+    opacity: 0.92;
+  }
+  .plu-hint-mute:hover {
+    background: rgba(255, 255, 255, 0.38);
+    opacity: 1;
   }
   .plu-backdrop {
     position: fixed;

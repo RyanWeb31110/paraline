@@ -22,7 +22,13 @@ import {
   resolveProfile,
 } from '@/core/providers';
 import { DEFAULT_SHORTCUTS, formatShortcut, matchesShortcut } from '@/core/shortcuts';
-import { normalizeBilingualStyle, normalizeDisplayMode, normalizeTranslateScope } from '@/core/storage';
+import {
+  DEFAULT_COMPOSE_WHITELIST,
+  isHostAllowedForComposeHint,
+  normalizeBilingualStyle,
+  normalizeDisplayMode,
+  normalizeTranslateScope,
+} from '@/core/storage';
 import type { ModelProfile } from '@/core/types';
 
 function sseResponse(events: string[]): Response {
@@ -392,5 +398,23 @@ describe('Paraline streaming LLM calls', () => {
     const kDiffChannel = makeCacheKey('Hello world!\nSecond line.', 'zh-CN', 'web', tagB);
     expect(k1).toBe(k2);
     expect(k1).not.toBe(kDiffChannel);
+  });
+
+  it('enforces 5-style auto-hint site scope (x-only, whitelist with subdomains, and blocklist)', () => {
+    const base = {
+      universalCompose: true,
+      universalComposeHint: true,
+      composeScope: 'whitelist' as const,
+      composeWhitelist: DEFAULT_COMPOSE_WHITELIST,
+      composeBlocklist: ['gist.github.com'],
+    };
+
+    expect(isHostAllowedForComposeHint('github.com', base)).toBe(true);
+    expect(isHostAllowedForComposeHint('old.reddit.com', base)).toBe(true);
+    expect(isHostAllowedForComposeHint('gist.github.com', base)).toBe(false); // blocklist overrides subdomain
+    expect(isHostAllowedForComposeHint('random-dashboard.example.com', base)).toBe(false);
+    expect(isHostAllowedForComposeHint('github.com', { ...base, composeScope: 'x-only' })).toBe(false);
+    expect(isHostAllowedForComposeHint('random-dashboard.example.com', { ...base, composeScope: 'all' })).toBe(true);
+    expect(isHostAllowedForComposeHint('gist.github.com', { ...base, composeScope: 'all' })).toBe(false);
   });
 });
