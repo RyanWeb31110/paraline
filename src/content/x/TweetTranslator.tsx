@@ -517,6 +517,11 @@ interface ArticleState {
   anchor: HTMLElement;
   host: HTMLElement;
   mount: HTMLElement;
+  fixedHost: HTMLElement | null;
+  fixedMount: HTMLElement | null;
+  pinned: boolean;
+  pinnedLeft: number;
+  pinnedWidth: number;
   active: boolean;
   paused: boolean;
   hideOrig: boolean;
@@ -787,7 +792,7 @@ const TWEET_TRANSLATE_CSS = `
     margin: 10px 0 14px;
   }
   .plx-art-bar-wrap.sticky-active {
-    margin: 8px 0 12px;
+    margin: 0;
   }
   .plx-art-cta {
     display: inline-flex;
@@ -863,17 +868,28 @@ export class XTweetTranslator {
   private articles = new Set<ArticleState>();
   private articleReqMap = new Map<number, ArticleState>();
   private scanTimer: number | null = null;
+  private pinRaf: number | null = null;
   private mo: MutationObserver | null = null;
+  private boundSyncPinned: () => void;
 
   constructor(settings: AppSettings, getTheme: () => XTheme) {
     this.settings = settings;
     this.getTheme = getTheme;
+    this.boundSyncPinned = () => {
+      if (this.pinRaf !== null) return;
+      this.pinRaf = window.requestAnimationFrame(() => {
+        this.pinRaf = null;
+        this.syncAllPinnedArticles();
+      });
+    };
   }
 
   start() {
     if (!this.mo) {
       this.mo = new MutationObserver(() => this.scheduleScan());
       this.mo.observe(document.body, { childList: true, subtree: true });
+      window.addEventListener('scroll', this.boundSyncPinned, { passive: true });
+      window.addEventListener('resize', this.boundSyncPinned, { passive: true });
     }
     this.scan();
   }
@@ -929,6 +945,9 @@ export class XTweetTranslator {
 
     for (const art of this.articles) {
       this.restoreArticle(art);
+      art.fixedHost?.remove();
+      art.fixedHost = null;
+      art.fixedMount = null;
       art.host.remove();
       this.articleByContainer.delete(art.container);
     }
@@ -1294,6 +1313,81 @@ export class XTweetTranslator {
     return out;
   }
 
+  private ensureFixedArticlePortal(art: ArticleState) {
+    if (art.fixedHost && art.fixedHost.isConnected && art.fixedMount) return;
+    const host = document.createElement('div');
+    host.className = 'plx-art-fixed-host';
+    host.setAttribute('data-paraline-ignore', '1');
+    host.style.cssText = 'position:fixed;top:56px;left:0;width:0;z-index:2147483620;display:none;pointer-events:auto;';
+    host.addEventListener('click', (e) => e.stopPropagation());
+    host.addEventListener('mousedown', (e) => e.stopPropagation());
+    host.addEventListener('pointerdown', (e) => e.stopPropagation());
+
+    const shadow = host.attachShadow({ mode: 'open' });
+    const style = document.createElement('style');
+    style.textContent = TWEET_TRANSLATE_CSS;
+    const mount = document.createElement('div');
+    shadow.append(style, mount);
+    document.documentElement.appendChild(host);
+    art.fixedHost = host;
+    art.fixedMount = mount;
+  }
+
+  private syncAllPinnedArticles() {
+    for (const art of this.articles) {
+      if (!art.container.isConnected) {
+        if (art.fixedHost) art.fixedHost.style.display = 'none';
+        art.pinned = false;
+        continue;
+      }
+      this.syncPinnedArticle(art);
+    }
+  }
+
+  private syncPinnedArticle(art: ArticleState) {
+    if (!art.active || !art.host.isConnected || !art.container.isConnected) {
+      if (art.pinned) {
+        art.pinned = false;
+        art.host.style.minHeight = '';
+        art.host.style.visibility = '';
+        if (art.fixedHost) art.fixedHost.style.display = 'none';
+        this.renderArticleBar(art);
+      }
+      return;
+    }
+
+    const hostRect = art.host.getBoundingClientRect();
+    const artRect = art.container.getBoundingClientRect();
+    const shouldPin = hostRect.top < 58 && artRect.bottom > 130 && hostRect.width > 120;
+
+    if (shouldPin) {
+      this.ensureFixedArticlePortal(art);
+      const left = Math.round(hostRect.left);
+      const width = Math.round(hostRect.width);
+      const changed = !art.pinned || Math.abs(art.pinnedLeft - left) > 1 || Math.abs(art.pinnedWidth - width) > 1;
+      if (!art.pinned) {
+        const measuredH = Math.max(42, Math.round(hostRect.height));
+        art.host.style.minHeight = `${measuredH}px`;
+        art.host.style.visibility = 'hidden';
+      }
+      art.pinned = true;
+      art.pinnedLeft = left;
+      art.pinnedWidth = width;
+      if (art.fixedHost) {
+        art.fixedHost.style.display = 'block';
+        art.fixedHost.style.left = `${left}px`;
+        art.fixedHost.style.width = `${width}px`;
+      }
+      if (changed) this.renderArticleBar(art);
+    } else if (art.pinned) {
+      art.pinned = false;
+      art.host.style.minHeight = '';
+      art.host.style.visibility = '';
+      if (art.fixedHost) art.fixedHost.style.display = 'none';
+      this.renderArticleBar(art);
+    }
+  }
+
   private renderArticleBar(art: ArticleState) {
     if (!art.host.isConnected) return;
     let doneCount = 0;
@@ -1303,7 +1397,7 @@ export class XTweetTranslator {
     const totalCount = art.blocks.size;
     const loading = art.active && !art.paused && art.inFlightReqs.size > 0;
 
-    render(
+    const barEl = (
       <ArticleTranslateBar
         uiLang={this.settings.uiLang}
         theme={this.getTheme()}
@@ -1344,22 +1438,12 @@ export class XTweetTranslator {
           this.restoreArticle(art);
           this.renderArticleBar(art);
         }}
-      />,
-      art.mount,
+      />
     );
-  }
 
-  private setArticleHostSticky(art: ArticleState, sticky: boolean) {
-    if (sticky) {
-      art.host.style.position = 'sticky';
-      art.host.style.top = '56px';
-      art.host.style.zIndex = '30';
-      art.host.style.display = 'block';
-    } else {
-      art.host.style.position = '';
-      art.host.style.top = '';
-      art.host.style.zIndex = '';
-      art.host.style.display = 'block';
+    render(barEl, art.mount);
+    if (art.pinned && art.fixedMount) {
+      render(barEl, art.fixedMount);
     }
   }
 
@@ -1389,9 +1473,12 @@ export class XTweetTranslator {
     art.active = false;
     art.paused = false;
     art.hideOrig = false;
+    art.pinned = false;
+    art.host.style.minHeight = '';
+    art.host.style.visibility = '';
+    if (art.fixedHost) art.fixedHost.style.display = 'none';
     art.error = '';
     art.engine = '';
-    this.setArticleHostSticky(art, false);
   }
 
   private isInPreloadWindow(el: HTMLElement, preloadBottom: number): boolean {
@@ -1433,7 +1520,6 @@ export class XTweetTranslator {
     art.preloadBottom = preloadBottom;
     art.skipCache = skipCache;
     art.error = '';
-    this.setArticleHostSticky(art, true);
 
     const theme = this.getTheme();
     const collected = this.collectArticleBlocks(art.container, this.settings.targetLang);
@@ -1488,6 +1574,7 @@ export class XTweetTranslator {
     }
 
     this.renderArticleBar(art);
+    this.syncPinnedArticle(art);
   }
 
   private flushArticleBatches(art: ArticleState) {
@@ -1574,6 +1661,7 @@ export class XTweetTranslator {
       }
     }
     this.renderArticleBar(art);
+    this.syncPinnedArticle(art);
   }
 
   private scanArticles(targetLang: TargetLang) {
@@ -1581,6 +1669,9 @@ export class XTweetTranslator {
     for (const art of this.articles) {
       if (!art.container.isConnected) {
         this.restoreArticle(art);
+        art.fixedHost?.remove();
+        art.fixedHost = null;
+        art.fixedMount = null;
         art.host.remove();
         this.articles.delete(art);
         this.articleByContainer.delete(art.container);
@@ -1663,6 +1754,11 @@ export class XTweetTranslator {
         anchor,
         host,
         mount,
+        fixedHost: null,
+        fixedMount: null,
+        pinned: false,
+        pinnedLeft: 0,
+        pinnedWidth: 0,
         active: false,
         paused: false,
         hideOrig: false,
