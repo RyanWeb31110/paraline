@@ -62,6 +62,7 @@ declare global {
     if (!mountEl) return;
     render(
       <SubtitleOverlay
+        uiLang={settings.uiLang}
         enabled={settings.video.enabled}
         bilingual={settings.video.bilingual}
         fontSize={settings.video.fontSize}

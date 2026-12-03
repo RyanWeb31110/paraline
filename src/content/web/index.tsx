@@ -1,4 +1,5 @@
 import { render } from 'preact';
+import { formatShortcut, matchesShortcut } from '@/core/shortcuts';
 import { loadSettings, onSettingsChanged, patchSettings } from '@/core/storage';
 import type { AppSettings, DisplayMode } from '@/core/types';
 import { FLOATING_WIDGET_CSS, FloatingWidget } from './FloatingWidget';
@@ -33,11 +34,14 @@ declare global {
     render(
       <>
         <FloatingWidget
+          uiLang={settings.uiLang}
           active={translator.isActive()}
           displayMode={settings.web.displayMode}
           showFloatingBall={settings.web.showFloatingBall}
           selectionEnabled={settings.web.selectionTranslate}
           universalComposeEnabled={settings.web.universalCompose}
+          toggleShortcutLabel={formatShortcut(settings.shortcuts.toggleWeb)}
+          composeShortcutLabel={formatShortcut(settings.shortcuts.openCompose)}
           onToggleTranslate={() => translator.toggle()}
           onSwitchDisplayMode={(mode: DisplayMode) => {
             void patchSettings((prev) => ({ ...prev, web: { ...prev.web, displayMode: mode } }));
@@ -50,10 +54,12 @@ declare global {
           onOpenOptions={() => void chrome.runtime.sendMessage({ type: 'openOptions' })}
         />
         <UniversalComposer
+          uiLang={settings.uiLang}
           enabled={settings.web.universalCompose}
           showHintPill={settings.web.universalComposeHint}
           showNotes={settings.xComposer.showNotes}
           defaultTargetLang={settings.xComposer.composeTargetLang}
+          openShortcut={settings.shortcuts.openCompose}
           openSignal={composeOpenSignal}
         />
       </>,
@@ -63,6 +69,27 @@ declare global {
 
   const translator = new WebPageTranslator(settings, () => rerender());
   rerender();
+
+  // In-page custom shortcut for Web Page Translate (supports Mac ⌥T / ⌘⇧T and any recorded combo)
+  let lastToggleTs = 0;
+  const triggerToggleDebounced = () => {
+    const now = Date.now();
+    if (now - lastToggleTs < 250) return false;
+    lastToggleTs = now;
+    return translator.toggle();
+  };
+
+  window.addEventListener(
+    'keydown',
+    (e) => {
+      if (matchesShortcut(e, settings.shortcuts.toggleWeb)) {
+        e.preventDefault();
+        e.stopPropagation();
+        triggerToggleDebounced();
+      }
+    },
+    true,
+  );
 
   const isExcluded = settings.web.excludedDomains.some((d) => host === d || host.endsWith('.' + d));
   const isAuto = settings.web.autoDomains.some((d) => host === d || host.endsWith('.' + d));
@@ -78,7 +105,7 @@ declare global {
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     if (msg?.type === 'paraline:toggle-web') {
-      const active = translator.toggle();
+      const active = triggerToggleDebounced();
       sendResponse({ ok: true, active });
       return true;
     }

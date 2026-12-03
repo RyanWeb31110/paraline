@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import * as pdfjsLib from 'pdfjs-dist';
+import { createTranslator } from '@/core/i18n';
 import { SUPPORTED_LANGS } from '@/core/languages';
-import { loadSettings } from '@/core/storage';
-import type { TargetLang } from '@/core/types';
+import { loadSettings, onSettingsChanged } from '@/core/storage';
+import type { TargetLang, UiLang } from '@/core/types';
 
 // Point PDF.js worker to the extension's bundled worker file
 pdfjsLib.GlobalWorkerOptions.workerSrc =
@@ -59,12 +60,19 @@ export function PdfViewerApp() {
   const [scale, setScale] = useState(1.25);
   const [urlInput, setUrlInput] = useState('');
   const [targetLang, setTargetLang] = useState<TargetLang>('zh-CN');
+  const [uiLang, setUiLang] = useState<UiLang>('auto');
   const [paragraphs, setParagraphs] = useState<ParagraphBlock[]>([]);
   const [status, setStatus] = useState('');
   const [translating, setTranslating] = useState(false);
 
+  const t = createTranslator(uiLang);
+
   useEffect(() => {
-    void loadSettings().then((s) => setTargetLang(s.targetLang));
+    void loadSettings().then((s) => {
+      setTargetLang(s.targetLang);
+      setUiLang(s.uiLang);
+    });
+    const unsub = onSettingsChanged((s) => setUiLang(s.uiLang));
     const params = new URLSearchParams(location.search);
     const initialUrl = params.get('url');
     if (initialUrl) {
@@ -72,6 +80,7 @@ export function PdfViewerApp() {
       void openFromUrl(initialUrl);
     }
     return () => {
+      unsub();
       try {
         portRef.current?.disconnect();
       } catch {}
@@ -212,7 +221,7 @@ export function PdfViewerApp() {
         </div>
 
         <label class="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:border-indigo-400 text-xs font-medium cursor-pointer">
-          打开本地 PDF
+          {t('pdfOpenLocal')}
           <input
             type="file"
             accept="application/pdf"
@@ -225,7 +234,7 @@ export function PdfViewerApp() {
           <input
             type="url"
             value={urlInput}
-            placeholder="或粘贴在线 PDF 链接 (https://.../paper.pdf)"
+            placeholder={t('pdfUrlPlaceholder')}
             class="w-full text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 focus:outline-none focus:border-indigo-500"
             onInput={(e) => setUrlInput((e.target as HTMLInputElement).value)}
             onKeyDown={(e) => e.key === 'Enter' && void openFromUrl(urlInput)}
@@ -235,7 +244,7 @@ export function PdfViewerApp() {
             class="px-2.5 py-1.5 rounded-lg bg-slate-800 text-white text-xs font-medium cursor-pointer shrink-0"
             onClick={() => void openFromUrl(urlInput)}
           >
-            加载
+            {t('pdfLoad')}
           </button>
         </div>
 
@@ -249,7 +258,7 @@ export function PdfViewerApp() {
                   class="px-2 py-1 rounded border border-slate-200 bg-white disabled:opacity-40 cursor-pointer"
                   onClick={() => setPageNum((n) => Math.max(1, n - 1))}
                 >
-                  上一页
+                  {t('pdfPrev')}
                 </button>
                 <span class="px-2 font-medium text-slate-700">
                   {pageNum} / {numPages}
@@ -260,7 +269,7 @@ export function PdfViewerApp() {
                   class="px-2 py-1 rounded border border-slate-200 bg-white disabled:opacity-40 cursor-pointer"
                   onClick={() => setPageNum((n) => Math.min(numPages, n + 1))}
                 >
-                  下一页
+                  {t('pdfNext')}
                 </button>
               </div>
 
@@ -302,7 +311,7 @@ export function PdfViewerApp() {
             class="px-3.5 py-1.5 rounded-lg bg-gradient-to-r from-indigo-600 to-cyan-600 text-white text-xs font-semibold disabled:opacity-45 cursor-pointer"
             onClick={translateCurrentPage}
           >
-            {translating ? '流式翻译中…' : '翻译当前页'}
+            {translating ? t('pdfTranslating') : t('pdfTranslatePage')}
           </button>
 
           {paragraphs.some((p) => p.trans) && (
@@ -311,7 +320,7 @@ export function PdfViewerApp() {
               class="px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-medium hover:border-indigo-400 cursor-pointer"
               onClick={exportMarkdown}
             >
-              导出 MD
+              {t('pdfExportMd')}
             </button>
           )}
         </div>
@@ -328,11 +337,8 @@ export function PdfViewerApp() {
             <div class="w-14 h-14 mx-auto rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-2xl font-bold">
               PDF
             </div>
-            <h1 class="text-lg font-bold text-slate-900">Paraline PDF 双语对照阅读器</h1>
-            <p class="text-sm text-slate-500 leading-relaxed">
-              将本地 PDF 拖放到此处，或点击上方「打开本地 PDF」/ 粘贴在线 PDF URL。左侧渲染原版页面，右侧流式生成
-              BYOK 双语对照。
-            </p>
+            <h1 class="text-lg font-bold text-slate-900">{t('pdfEmptyTitle')}</h1>
+            <p class="text-sm text-slate-500 leading-relaxed">{t('pdfEmptyDesc')}</p>
           </div>
         </div>
       ) : (
@@ -346,15 +352,13 @@ export function PdfViewerApp() {
           <div class="overflow-auto p-6 bg-white space-y-4">
             <div class="flex items-center justify-between pb-2 border-b border-slate-100">
               <h2 class="text-sm font-bold text-slate-800">
-                第 {pageNum} 页双语对照（提取 {paragraphs.length} 段）
+                {t('pdfPageHeading', { page: pageNum, n: paragraphs.length })}
               </h2>
-              <span class="text-xs text-slate-400">BYOK 流式输出</span>
+              <span class="text-xs text-slate-400">{t('pdfStreamTag')}</span>
             </div>
 
             {paragraphs.length === 0 ? (
-              <div class="text-sm text-slate-500 py-8 text-center">
-                本页未检测到可选中文本（如果是扫描图片 PDF，后续可接入视觉模型 OCR）。
-              </div>
+              <div class="text-sm text-slate-500 py-8 text-center">{t('pdfNoText')}</div>
             ) : (
               paragraphs.map((p) => (
                 <div key={p.id} class="rounded-xl border border-slate-200/80 p-4 space-y-2.5">
@@ -364,9 +368,9 @@ export function PdfViewerApp() {
                       {p.trans}
                     </div>
                   ) : p.loading ? (
-                    <div class="text-xs text-indigo-500 animate-pulse">正在流式翻译…</div>
+                    <div class="text-xs text-indigo-500 animate-pulse">{t('pdfTranslating')}</div>
                   ) : (
-                    <div class="text-xs text-slate-400">点击右上角「翻译当前页」开始翻译</div>
+                    <div class="text-xs text-slate-400">{t('pdfClickTranslateHint')}</div>
                   )}
                 </div>
               ))

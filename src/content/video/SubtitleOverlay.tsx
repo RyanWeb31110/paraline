@@ -1,4 +1,8 @@
+import { createTranslator } from '@/core/i18n';
+import type { UiLang } from '@/core/types';
+
 interface SubtitleOverlayProps {
+  uiLang: UiLang;
   enabled: boolean;
   bilingual: boolean;
   fontSize: number;
@@ -11,6 +15,7 @@ interface SubtitleOverlayProps {
 }
 
 export function SubtitleOverlay({
+  uiLang,
   enabled,
   bilingual,
   fontSize,
@@ -22,16 +27,17 @@ export function SubtitleOverlay({
   onToggleBilingual,
 }: SubtitleOverlayProps) {
   if (!hasTrack) return null;
+  const t = createTranslator(uiLang);
 
   return (
     <div class="plv-wrap">
       <div class="plv-bar">
         <button type="button" class={`plv-chip ${enabled ? 'on' : ''}`} onClick={onToggleEnabled}>
-          Paraline 字幕 {enabled ? '开' : '关'}
+          {t('videoSubChip', { state: enabled ? t('on') : t('off') })}
         </button>
         {enabled && (
           <button type="button" class="plv-chip" onClick={onToggleBilingual}>
-            {bilingual ? '双语' : '仅译文'}
+            {bilingual ? t('videoModeBilingual') : t('videoModeTransOnly')}
           </button>
         )}
       </div>

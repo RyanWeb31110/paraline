@@ -4,9 +4,11 @@ import {
   detectPresetForHost,
   extractPageContextForPreset,
 } from '@/core/compose-presets';
+import { createTranslator, resolveUiLang } from '@/core/i18n';
 import { SUPPORTED_LANGS, getLangMeta } from '@/core/languages';
 import { shouldAutoSuggestCompose, xCharCount } from '@/core/parsers';
-import type { ComposeDirection, ComposePresetId, ComposeVariant, TargetLang } from '@/core/types';
+import { formatShortcut, isMacOS, matchesShortcut } from '@/core/shortcuts';
+import type { ComposeDirection, ComposePresetId, ComposeVariant, ShortcutBinding, TargetLang, UiLang } from '@/core/types';
 
 interface ProfileSummary {
   id: string;
@@ -17,10 +19,12 @@ interface ProfileSummary {
 }
 
 export interface UniversalComposerProps {
+  uiLang: UiLang;
   enabled: boolean;
   showHintPill: boolean;
   showNotes: boolean;
   defaultTargetLang: TargetLang;
+  openShortcut: ShortcutBinding | null;
   openSignal: number;
 }
 
@@ -83,12 +87,19 @@ function emptyVariants(): ComposeVariant[] {
 }
 
 export function UniversalComposer({
+  uiLang,
   enabled,
   showHintPill,
   showNotes,
   defaultTargetLang,
+  openShortcut,
   openSignal,
 }: UniversalComposerProps) {
+  const t = createTranslator(uiLang);
+  const resolvedLang = resolveUiLang(uiLang);
+  const isZhUi = resolvedLang === 'zh-CN' || resolvedLang === 'zh-TW';
+  const mac = isMacOS();
+  const shortcutLabel = formatShortcut(openShortcut, mac);
   const isXSite = /^(?:www\.)?(?:x|twitter)\.com$/i.test(location.hostname);
 
   const [open, setOpen] = useState(false);
@@ -323,8 +334,9 @@ export function UniversalComposer({
         setOpen(false);
         return;
       }
-      if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyE') {
+      if (matchesShortcut(e, openShortcut)) {
         e.preventDefault();
+        e.stopPropagation();
         void openForCurrentTarget(true);
       }
     };
@@ -337,7 +349,7 @@ export function UniversalComposer({
       document.removeEventListener('input', onInput, true);
       window.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [enabled, isXSite, showHintPill, open, targetLang]);
+  }, [enabled, isXSite, showHintPill, open, targetLang, openShortcut]);
 
   if (!enabled || isXSite) return null;
 
@@ -351,11 +363,11 @@ export function UniversalComposer({
           type="button"
           class="plu-hint-pill"
           style={{ top: `${hintRect.top}px`, left: `${hintRect.left}px` }}
-          title={`Paraline 全语种 5 选写作 → ${langMeta.native} (Alt+E)`}
+          title={`Paraline → ${langMeta.native}${shortcutLabel ? ` (${shortcutLabel})` : ''}`}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => void openForCurrentTarget(false)}
         >
-          ✦ 5选写作
+          {t('composePill')}
         </button>
       )}
 
@@ -365,11 +377,10 @@ export function UniversalComposer({
             {/* Header */}
             <div class="plu-head">
               <div class="plu-head-left">
-                <span class="plu-badge">Paraline · 5 选写作</span>
+                <span class="plu-badge">{t('composeBadge')}</span>
                 <select
                   class="plu-select"
                   value={presetId}
-                  title="切换写作场景"
                   onChange={(e) => {
                     const nextPreset = (e.target as HTMLSelectElement).value as ComposePresetId;
                     setPresetId(nextPreset);
@@ -388,7 +399,7 @@ export function UniversalComposer({
                 >
                   {(Object.keys(COMPOSE_PRESETS) as ComposePresetId[]).map((k) => (
                     <option key={k} value={k}>
-                      {COMPOSE_PRESETS[k].label}
+                      {isZhUi ? COMPOSE_PRESETS[k].label : COMPOSE_PRESETS[k].enLabel}
                     </option>
                   ))}
                 </select>
@@ -396,7 +407,6 @@ export function UniversalComposer({
                 <select
                   class="plu-select"
                   value={targetLang}
-                  title="切换目标输出语言（20 种全语种）"
                   onChange={(e) => {
                     const nextLang = (e.target as HTMLSelectElement).value as TargetLang;
                     setTargetLang(nextLang);
@@ -424,7 +434,6 @@ export function UniversalComposer({
                   <select
                     class="plu-select"
                     value={activeProfileId}
-                    title="切换 BYOK 模型"
                     onChange={(e) => {
                       const nextProf = (e.target as HTMLSelectElement).value;
                       setActiveProfileId(nextProf);
@@ -443,7 +452,7 @@ export function UniversalComposer({
                   >
                     {profiles.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.ready ? p.label : `${p.label}（未填 Key）`}
+                        {p.ready ? p.label : `${p.label}${t('noKeyTag')}`}
                       </option>
                     ))}
                   </select>
@@ -458,11 +467,11 @@ export function UniversalComposer({
                     onClick={() => {
                       if (activeElRef.current && writeEditableText(activeElRef.current, origDraft)) {
                         setSelectedIdx(-1);
-                        flashToast('已恢复原稿');
+                        flashToast(t('restoreOrig'));
                       }
                     }}
                   >
-                    恢复原稿
+                    {t('restoreOrig')}
                   </button>
                 )}
                 <button
@@ -481,12 +490,12 @@ export function UniversalComposer({
                     })
                   }
                 >
-                  {loading ? '生成中…' : '换一批'}
+                  {loading ? t('generating') : t('regenerate')}
                 </button>
                 <button
                   type="button"
                   class="plu-close"
-                  title="关闭 (Esc)"
+                  title="Esc"
                   onClick={() => {
                     cancelStream();
                     setOpen(false);
@@ -502,7 +511,7 @@ export function UniversalComposer({
               <textarea
                 rows={2}
                 value={draft}
-                placeholder={`用任意语言输入草稿，按 Cmd/Ctrl+Enter 生成 5 种地道 ${langMeta.native}…`}
+                placeholder={t('draftPlaceholder', { sendKey: mac ? '⌘↵' : 'Ctrl+Enter', lang: langMeta.native })}
                 onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)}
                 onKeyDown={(e) => {
                   e.stopPropagation();
@@ -536,7 +545,7 @@ export function UniversalComposer({
                   });
                 }}
               >
-                生成 5 选
+                {t('generateBtn')}
               </button>
             </div>
 
@@ -545,7 +554,7 @@ export function UniversalComposer({
               <input
                 type="text"
                 value={refinement}
-                placeholder="微调要求（可选）：如「更简洁」「语气更委婉」「用敬语」… 回车重译"
+                placeholder={t('refinePlaceholder')}
                 onInput={(e) => setRefinement((e.target as HTMLInputElement).value)}
                 onKeyDown={(e) => {
                   e.stopPropagation();
@@ -577,7 +586,7 @@ export function UniversalComposer({
                   })
                 }
               >
-                按要求重译
+                {t('refineBtn')}
               </button>
             </div>
 
@@ -617,7 +626,7 @@ export function UniversalComposer({
                         <span class="plu-en">{d.enName}</span>
                       </div>
                       <div class="plu-meta">
-                        {selectedIdx === i && <span class="plu-picked">✓ 已填入</span>}
+                        {selectedIdx === i && <span class="plu-picked">{t('appliedTag')}</span>}
                         {hasText && presetMeta.showCharLimit && <span class="plu-cnt">{cnt}/280</span>}
                         {hasText && (
                           <button
@@ -627,21 +636,21 @@ export function UniversalComposer({
                               e.stopPropagation();
                               navigator.clipboard
                                 .writeText(v.text)
-                                .then(() => flashToast(`已复制方向 ${i + 1}（${d.name}）`))
+                                .then(() => flashToast(`${t('copy')} #${i + 1}`))
                                 .catch(() => {});
                             }}
                           >
-                            复制
+                            {t('copy')}
                           </button>
                         )}
-                        {!hasText && loading && <span class="plu-cnt">思考中…</span>}
+                        {!hasText && loading && <span class="plu-cnt">{t('thinking')}</span>}
                       </div>
                     </div>
 
                     {hasText ? (
                       <>
                         <div class="plu-body">{v.text}</div>
-                        {showNotes && v.note && <div class="plu-note">语气：{v.note}</div>}
+                        {showNotes && v.note && <div class="plu-note">{t('tonePrefix')}{v.note}</div>}
                       </>
                     ) : loading ? (
                       <>
@@ -649,7 +658,7 @@ export function UniversalComposer({
                         <div class="plu-skel short" />
                       </>
                     ) : (
-                      <div class="plu-note">{d.desc}</div>
+                      <div class="plu-note">{isZhUi ? d.desc : d.enName}</div>
                     )}
                   </div>
                 );
@@ -657,12 +666,8 @@ export function UniversalComposer({
             </div>
 
             <div class="plu-foot">
-              <span>
-                {activeElRef.current?.isConnected
-                  ? '点击任一卡片直接回填到当前输入框（支持 React/GitHub/Reddit/Gmail）'
-                  : '点击任一卡片自动复制到剪贴板'}
-              </span>
-              <span>Esc 关闭 · Alt+E 随时唤起</span>
+              <span>{activeElRef.current?.isConnected ? t('footFillTip') : t('footCopyTip')}</span>
+              <span>{t('footKeys', { key: shortcutLabel || '—' })}</span>
             </div>
           </div>
         </div>

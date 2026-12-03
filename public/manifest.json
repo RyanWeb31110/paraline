@@ -83,7 +83,8 @@
   "commands": {
     "toggle-page-translate": {
       "suggested_key": {
-        "default": "Alt+T"
+        "default": "Alt+T",
+        "mac": "Alt+T"
       },
       "description": "Toggle bilingual translation on the current page"
     }

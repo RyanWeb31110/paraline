@@ -1,7 +1,9 @@
 import { render } from 'preact';
+import { createTranslator } from '@/core/i18n';
 import { getLangMeta } from '@/core/languages';
 import { detectDominantScript, shouldAutoSuggestCompose } from '@/core/parsers';
 import { DEFAULT_DIRECTIONS } from '@/core/prompts';
+import { formatShortcut, matchesShortcut } from '@/core/shortcuts';
 import { loadSettings, onSettingsChanged, patchSettings } from '@/core/storage';
 import type { AppSettings, ComposeDirection, ComposeVariant, TargetLang } from '@/core/types';
 import { COMPOSE_PANEL_CSS, ComposePanel, type ProfileSummary } from './ComposePanel';
@@ -368,6 +370,8 @@ interface PanelState {
     if (!st.mountEl || !st.hostEl?.isConnected) return;
     render(
       <ComposePanel
+        uiLang={settings.uiLang}
+        shortcutLabel={formatShortcut(settings.shortcuts.openCompose)}
         theme={detectXTheme()}
         origDraft={st.origDraft}
         targetLang={st.targetLang}
@@ -518,6 +522,8 @@ interface PanelState {
   }
 
   function syncComposerToolbars() {
+    const t = createTranslator(settings.uiLang);
+    const shortcutLabel = formatShortcut(settings.shortcuts.openCompose);
     const targetLang = settings.xComposer.composeTargetLang;
     const targetName = getLangMeta(targetLang).native;
     document.querySelectorAll<HTMLElement>(SEND_SEL).forEach((btn) => {
@@ -538,7 +544,6 @@ interface PanelState {
           trigger.setAttribute('data-paraline-x', 'compose');
           trigger.setAttribute('data-paraline-ignore', '1');
           trigger.className = 'plx-trigger-btn';
-          trigger.textContent = '✦ 5选写作';
           trigger.addEventListener('mousedown', (e) => e.preventDefault());
           trigger.addEventListener('click', (e) => {
             e.preventDefault();
@@ -548,7 +553,8 @@ interface PanelState {
           if (list) list.appendChild(trigger);
           else btn.before(trigger);
         }
-        trigger.title = `Paraline：流式生成 5 种风格 ${targetName} 推文 (Alt+E)`;
+        trigger.textContent = t('composePill');
+        trigger.title = `Paraline → ${targetName}${shortcutLabel ? ` (${shortcutLabel})` : ''}`;
         trigger.classList.toggle('ready', needsTr);
       }
 
@@ -649,16 +655,17 @@ interface PanelState {
         for (const st of [...openPanels]) closePanel(st);
         return;
       }
-      if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyE') {
+      if (matchesShortcut(e, settings.shortcuts.openCompose)) {
         if (!settings.xComposer.enabled) return;
         e.preventDefault();
+        e.stopPropagation();
         let comp = lastFocusedEd?.isConnected ? composerOf(lastFocusedEd) : null;
         if (!comp) {
           const send = document.querySelector(SEND_SEL);
           if (send) comp = composerOf(send);
         }
         if (comp) void openComposePanel(comp, pickEditor(comp), false);
-        else showToast('当前页面未找到 X 发帖/回复框');
+        else showToast('No X post/reply box found on this page');
         return;
       }
       if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.isComposing) {

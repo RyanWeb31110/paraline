@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'preact/hooks';
-import type { DisplayMode } from '@/core/types';
+import { createTranslator } from '@/core/i18n';
+import type { DisplayMode, UiLang } from '@/core/types';
 
 interface FloatingWidgetProps {
+  uiLang: UiLang;
   active: boolean;
   displayMode: DisplayMode;
   showFloatingBall: boolean;
   selectionEnabled: boolean;
   universalComposeEnabled: boolean;
+  toggleShortcutLabel: string;
+  composeShortcutLabel: string;
   onToggleTranslate: () => void;
   onSwitchDisplayMode: (mode: DisplayMode) => void;
   onOpenCompose: () => void;
@@ -25,17 +29,21 @@ interface SelectionState {
 }
 
 export function FloatingWidget({
+  uiLang,
   active,
   displayMode,
   showFloatingBall,
   selectionEnabled,
   universalComposeEnabled,
+  toggleShortcutLabel,
+  composeShortcutLabel,
   onToggleTranslate,
   onSwitchDisplayMode,
   onOpenCompose,
   onOpenPdf,
   onOpenOptions,
 }: FloatingWidgetProps) {
+  const t = createTranslator(uiLang);
   const [expanded, setExpanded] = useState(false);
   const [sel, setSel] = useState<SelectionState | null>(null);
 
@@ -91,18 +99,18 @@ export function FloatingWidget({
         <div class="pl-sel-pop" style={{ left: `${sel.x}px`, top: `${sel.y}px` }}>
           {!sel.result && !sel.loading && !sel.error ? (
             <button type="button" class="pl-sel-trigger" onClick={translateSelection}>
-              <span class="pl-dot" /> Paraline 翻译
+              <span class="pl-dot" /> {t('selTrigger')}
             </button>
           ) : (
             <div class="pl-sel-card">
               <div class="pl-sel-head">
-                <span>Paraline 划词</span>
+                <span>{t('selTitle')}</span>
                 {sel.engine && <span class="pl-sel-engine">{sel.engine}</span>}
                 <button type="button" class="pl-sel-close" onClick={() => setSel(null)}>
                   ×
                 </button>
               </div>
-              {sel.loading && <div class="pl-sel-loading">正在翻译…</div>}
+              {sel.loading && <div class="pl-sel-loading">{t('translating')}</div>}
               {sel.error && <div class="pl-sel-err">{sel.error}</div>}
               {sel.result && <div class="pl-sel-body">{sel.result}</div>}
             </div>
@@ -119,11 +127,11 @@ export function FloatingWidget({
           {expanded && (
             <div class="pl-menu">
               <button type="button" class="pl-item" onClick={onToggleTranslate}>
-                {active ? '还原网页原文' : '双语翻译此页 (Alt+T)'}
+                {active ? t('fabRestore') : `${t('fabTranslate')}${toggleShortcutLabel ? ` (${toggleShortcutLabel})` : ''}`}
               </button>
               {universalComposeEnabled && (
                 <button type="button" class="pl-item pl-item-accent" onClick={onOpenCompose}>
-                  ✦ 全语种 5 选写作 (Alt+E)
+                  {`${t('fabCompose')}${composeShortcutLabel ? ` (${composeShortcutLabel})` : ''}`}
                 </button>
               )}
               <button
@@ -131,20 +139,20 @@ export function FloatingWidget({
                 class="pl-item"
                 onClick={() => onSwitchDisplayMode(displayMode === 'bilingual' ? 'replace' : 'bilingual')}
               >
-                模式：{displayMode === 'bilingual' ? '双语对照' : '仅看译文'}
+                {displayMode === 'bilingual' ? t('fabModeBilingual') : t('fabModeReplace')}
               </button>
               <button type="button" class="pl-item" onClick={onOpenPdf}>
-                PDF 双语阅读器
+                {t('fabPdf')}
               </button>
               <button type="button" class="pl-item" onClick={onOpenOptions}>
-                模型与设置
+                {t('fabSettings')}
               </button>
             </div>
           )}
           <button
             type="button"
             class={`pl-fab ${active ? 'active' : ''}`}
-            title="Paraline 双语翻译 (Alt+T)"
+            title={`Paraline${toggleShortcutLabel ? ` (${toggleShortcutLabel})` : ''}`}
             onClick={onToggleTranslate}
           >
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none">

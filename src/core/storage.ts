@@ -1,16 +1,24 @@
+import type { UiLang } from './i18n';
 import { isSupportedLang } from './languages';
 import { DEFAULT_DIRECTIONS, normalizeDirections } from './prompts';
 import { createDefaultProfiles, normalizeProfile, resolveProfile } from './providers';
+import { DEFAULT_SHORTCUTS, normalizeShortcutBinding } from './shortcuts';
 import type { AppSettings, ModelProfile, SceneKey } from './types';
 
 const STORAGE_KEY = 'paraline_settings_v1';
+const VALID_UI_LANGS = new Set<UiLang>(['auto', 'zh-CN', 'zh-TW', 'en', 'ja', 'ko']);
 
 export function getDefaultSettings(): AppSettings {
   const profiles = createDefaultProfiles();
   return {
+    uiLang: 'auto',
     targetLang: 'zh-CN',
     fallbackToGoogle: true,
     cacheEnabled: true,
+    shortcuts: {
+      toggleWeb: { ...DEFAULT_SHORTCUTS.toggleWeb! },
+      openCompose: { ...DEFAULT_SHORTCUTS.openCompose! },
+    },
     profiles,
     activeProfileId: profiles[0].id,
     routing: {
@@ -64,10 +72,18 @@ export function normalizeSettings(raw?: Partial<AppSettings> | null): AppSetting
   const replyLang: 'follow' | 'always-target' =
     rawReplyLang === 'always-target' || rawReplyLang === 'always-en' ? 'always-target' : 'follow';
 
+  const uiLang: UiLang =
+    typeof raw.uiLang === 'string' && VALID_UI_LANGS.has(raw.uiLang as UiLang) ? (raw.uiLang as UiLang) : def.uiLang;
+
   return {
+    uiLang,
     targetLang: isSupportedLang(raw.targetLang) ? raw.targetLang : def.targetLang,
     fallbackToGoogle: raw.fallbackToGoogle ?? def.fallbackToGoogle,
     cacheEnabled: raw.cacheEnabled ?? def.cacheEnabled,
+    shortcuts: {
+      toggleWeb: normalizeShortcutBinding(raw.shortcuts?.toggleWeb, def.shortcuts.toggleWeb),
+      openCompose: normalizeShortcutBinding(raw.shortcuts?.openCompose, def.shortcuts.openCompose),
+    },
     profiles,
     activeProfileId,
     routing: {

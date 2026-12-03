@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'preact/hooks';
 import { COMPOSE_PRESETS, detectPresetForHost } from '@/core/compose-presets';
+import { UI_LANG_OPTIONS, createTranslator, resolveUiLang } from '@/core/i18n';
 import { SUPPORTED_LANGS } from '@/core/languages';
 import { isProfileReady } from '@/core/providers';
+import { formatShortcut } from '@/core/shortcuts';
 import { loadSettings, onSettingsChanged, patchSettings } from '@/core/storage';
-import type { AppSettings, DisplayMode, TargetLang } from '@/core/types';
+import type { AppSettings, DisplayMode, TargetLang, UiLang } from '@/core/types';
 
 export function PopupApp() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
@@ -35,8 +37,14 @@ export function PopupApp() {
   }, []);
 
   if (!settings) {
-    return <div class="p-4 text-sm text-slate-500">加载中…</div>;
+    return <div class="p-4 text-sm text-slate-500">Loading…</div>;
   }
+
+  const t = createTranslator(settings.uiLang);
+  const resolvedUi = resolveUiLang(settings.uiLang);
+  const isZhUi = resolvedUi === 'zh-CN' || resolvedUi === 'zh-TW';
+  const toggleKey = formatShortcut(settings.shortcuts.toggleWeb);
+  const composeKey = formatShortcut(settings.shortcuts.openCompose);
 
   const togglePage = async () => {
     if (!tabId) return;
@@ -59,30 +67,49 @@ export function PopupApp() {
   };
 
   const readyCount = settings.profiles.filter((p) => isProfileReady(p)).length;
+  const detectedPreset = COMPOSE_PRESETS[detectPresetForHost(hostname || '')];
 
   return (
     <div class="p-4 space-y-3.5">
       {/* Header */}
-      <div class="flex items-center justify-between">
-        <div class="flex items-center gap-2.5">
-          <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-cyan-500 flex items-center justify-center text-white shadow-sm">
+      <div class="flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-cyan-500 flex items-center justify-center text-white shadow-sm shrink-0">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
               <rect x="4" y="6.5" width="13" height="3.2" rx="1.6" fill="currentColor" />
               <rect x="7" y="14.3" width="13" height="3.2" rx="1.6" fill="currentColor" opacity="0.78" />
             </svg>
           </div>
-          <div>
+          <div class="min-w-0">
             <div class="font-bold text-sm tracking-tight text-slate-900">Paraline</div>
-            <div class="text-[11px] text-slate-500">BYOK 网页 · 视频 · PDF · X</div>
+            <div class="text-[11px] text-slate-500 truncate">{t('popupSub')}</div>
           </div>
         </div>
-        <button
-          type="button"
-          class="text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:border-indigo-400 hover:text-indigo-600 font-medium cursor-pointer"
-          onClick={() => void chrome.runtime.openOptionsPage()}
-        >
-          完整设置
-        </button>
+
+        <div class="flex items-center gap-1.5 shrink-0">
+          <select
+            title={t('uiLangLabel')}
+            value={settings.uiLang}
+            class="text-[11px] px-1.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 max-w-[82px]"
+            onChange={(e) => {
+              const uiLang = (e.target as HTMLSelectElement).value as UiLang;
+              void patchSettings((prev) => ({ ...prev, uiLang }));
+            }}
+          >
+            {UI_LANG_OPTIONS.map((opt) => (
+              <option key={opt.code} value={opt.code}>
+                {opt.code === 'auto' ? 'Auto' : opt.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            class="text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:border-indigo-400 hover:text-indigo-600 font-medium cursor-pointer"
+            onClick={() => void chrome.runtime.openOptionsPage()}
+          >
+            {t('fullSettings')}
+          </button>
+        </div>
       </div>
 
       {/* Main Web Translate CTA */}
@@ -96,8 +123,10 @@ export function PopupApp() {
               : 'bg-gradient-to-r from-indigo-600 to-cyan-600 text-white hover:opacity-95 shadow-sm'
           }`}
         >
-          <span>{pageActive ? '还原当前网页原文' : '双语翻译当前网页'}</span>
-          <span class="text-[11px] opacity-80 font-normal">Alt+T</span>
+          <span>{pageActive ? t('restorePage') : t('translatePage')}</span>
+          {toggleKey && (
+            <kbd class="text-[11px] px-1.5 py-0.5 rounded bg-white/20 font-mono font-medium">{toggleKey}</kbd>
+          )}
         </button>
 
         <div class="grid grid-cols-2 gap-2">
@@ -111,7 +140,7 @@ export function PopupApp() {
           >
             {SUPPORTED_LANGS.map((l) => (
               <option key={l.code} value={l.code}>
-                读：{l.native}
+                {t('readLabel', { lang: l.native })}
               </option>
             ))}
           </select>
@@ -124,14 +153,14 @@ export function PopupApp() {
               void patchSettings((prev) => ({ ...prev, web: { ...prev.web, displayMode } }));
             }}
           >
-            <option value="bilingual">双语对照显示</option>
-            <option value="replace">仅显示译文</option>
+            <option value="bilingual">{t('displayBilingual')}</option>
+            <option value="replace">{t('displayReplace')}</option>
           </select>
         </div>
 
         {hostname && (
           <label class="flex items-center justify-between text-xs text-slate-600 pt-1 border-t border-slate-100 cursor-pointer">
-            <span class="truncate pr-2">总是自动翻译 {hostname}</span>
+            <span class="truncate pr-2">{t('autoTranslateHost', { host: hostname })}</span>
             <input type="checkbox" checked={isAutoDomain} onChange={toggleAutoDomain} class="accent-indigo-600" />
           </label>
         )}
@@ -140,9 +169,9 @@ export function PopupApp() {
       {/* Active BYOK Model Selector */}
       <div class="rounded-2xl bg-white border border-slate-200/90 p-3.5 shadow-xs space-y-2.5">
         <div class="flex items-center justify-between text-xs">
-          <span class="font-semibold text-slate-700">BYOK 翻译模型</span>
+          <span class="font-semibold text-slate-700">{t('byokModelTitle')}</span>
           <span class={readyCount > 0 ? 'text-emerald-600 font-medium' : 'text-amber-600 font-medium'}>
-            {readyCount > 0 ? `${readyCount} 套已就绪` : '未填 Key（Google 兜底）'}
+            {readyCount > 0 ? t('modelsReady', { n: readyCount }) : t('noKeyFallback')}
           </span>
         </div>
 
@@ -156,29 +185,28 @@ export function PopupApp() {
         >
           {settings.profiles.map((p) => (
             <option key={p.id} value={p.id}>
-              {p.label} {isProfileReady(p) ? '' : '（未配置 Key）'}
+              {p.label}
+              {isProfileReady(p) ? '' : t('noKeyTag')}
             </option>
           ))}
         </select>
       </div>
 
-      {/* 4-Pillar Quick Switches */}
+      {/* PDF & Video Switches */}
       <div class="grid grid-cols-2 gap-2">
         <button
           type="button"
           class="rounded-xl border border-slate-200 bg-white hover:border-indigo-400 p-2.5 text-left transition cursor-pointer"
           onClick={() => void chrome.runtime.sendMessage({ type: 'openPdfViewer' })}
         >
-          <div class="text-xs font-semibold text-slate-800">PDF 双语阅读器</div>
-          <div class="text-[11px] text-slate-500 mt-0.5">拖入本地或在线 PDF</div>
+          <div class="text-xs font-semibold text-slate-800">{t('pdfReaderTitle')}</div>
+          <div class="text-[11px] text-slate-500 mt-0.5">{t('pdfReaderDesc')}</div>
         </button>
 
         <button
           type="button"
           class={`rounded-xl border p-2.5 text-left transition cursor-pointer ${
-            settings.video.enabled
-              ? 'border-indigo-200 bg-indigo-50/50'
-              : 'border-slate-200 bg-white'
+            settings.video.enabled ? 'border-indigo-200 bg-indigo-50/50' : 'border-slate-200 bg-white'
           }`}
           onClick={() =>
             void patchSettings((prev) => ({
@@ -188,24 +216,23 @@ export function PopupApp() {
           }
         >
           <div class="text-xs font-semibold text-slate-800">
-            视频双语字幕 · {settings.video.enabled ? '开' : '关'}
+            {t('videoSubTitle', { state: settings.video.enabled ? t('on') : t('off') })}
           </div>
-          <div class="text-[11px] text-slate-500 mt-0.5">YouTube / B站字幕</div>
+          <div class="text-[11px] text-slate-500 mt-0.5">{t('videoSubDesc')}</div>
         </button>
       </div>
 
-      {/* Universal 5-Direction Multilingual Composer (Hero Differentiator) */}
+      {/* Universal 5-Direction Multilingual Composer */}
       <div class="rounded-2xl bg-gradient-to-br from-indigo-50 to-cyan-50/70 border border-indigo-200/80 p-3.5 space-y-2.5">
         <div class="flex items-center justify-between gap-2">
           <div class="min-w-0">
-            <div class="text-xs font-bold text-indigo-950">✦ 全语种 5 选写作 · 读写一体</div>
+            <div class="text-xs font-bold text-indigo-950">{t('composeCardTitle')}</div>
             <div class="text-[11px] text-indigo-700/90 mt-0.5 truncate">
-              场景：{COMPOSE_PRESETS[detectPresetForHost(hostname || '')].label}
+              {t('composeScene', { scene: isZhUi ? detectedPreset.label : detectedPreset.enLabel })}
             </div>
           </div>
           <select
             class="text-[11px] rounded-lg border border-indigo-200 bg-white px-2 py-1 text-indigo-900 font-medium shrink-0"
-            title="默认写作输出语种"
             value={settings.xComposer.composeTargetLang}
             onChange={(e) => {
               const composeTargetLang = (e.target as HTMLSelectElement).value as TargetLang;
@@ -231,8 +258,8 @@ export function PopupApp() {
           }}
           class="w-full py-2 px-3 rounded-xl bg-white border border-indigo-200 text-indigo-700 hover:bg-indigo-600 hover:text-white text-xs font-semibold transition cursor-pointer flex items-center justify-between"
         >
-          <span>在当前页面唤起 5 风格母语写作</span>
-          <span class="opacity-75 font-mono text-[11px]">Alt+E</span>
+          <span>{t('composeLaunchBtn')}</span>
+          {composeKey && <kbd class="opacity-80 font-mono text-[11px]">{composeKey}</kbd>}
         </button>
       </div>
     </div>

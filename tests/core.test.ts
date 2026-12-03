@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { COMPOSE_PRESETS, detectPresetForHost } from '@/core/compose-presets';
+import { createTranslator } from '@/core/i18n';
 import { SUPPORTED_LANGS } from '@/core/languages';
 import { streamBatchTranslate, streamComposeVariants } from '@/core/llm';
 import {
@@ -12,6 +13,7 @@ import {
 } from '@/core/parsers';
 import { buildComposeSystem } from '@/core/prompts';
 import { normalizeAnthropicUrl, normalizeOpenAIUrl, resolveProfile } from '@/core/providers';
+import { DEFAULT_SHORTCUTS, formatShortcut, matchesShortcut } from '@/core/shortcuts';
 import type { ModelProfile } from '@/core/types';
 
 function sseResponse(events: string[]): Response {
@@ -155,6 +157,25 @@ describe('Paraline streaming parsers', () => {
     expect(jaPrompt).toContain('Output every version\'s TEXT strictly in Japanese');
     expect(jaPrompt).toContain('one short phrase in English');
     expect(jaPrompt).not.toContain('{LANG}');
+  });
+
+  it('formats Mac vs Windows shortcuts and translates UI strings across locales', () => {
+    expect(formatShortcut(DEFAULT_SHORTCUTS.toggleWeb, true)).toBe('⌥T');
+    expect(formatShortcut(DEFAULT_SHORTCUTS.toggleWeb, false)).toBe('Alt+T');
+    expect(
+      formatShortcut({ code: 'KeyE', alt: false, ctrl: false, shift: true, meta: true }, true),
+    ).toBe('⇧⌘E');
+    expect(
+      matchesShortcut(
+        { code: 'KeyE', altKey: true, ctrlKey: false, shiftKey: false, metaKey: false, isComposing: false } as KeyboardEvent,
+        DEFAULT_SHORTCUTS.openCompose,
+      ),
+    ).toBe(true);
+
+    expect(createTranslator('en')('translatePage')).toBe('Translate Current Page');
+    expect(createTranslator('zh-CN')('translatePage')).toBe('双语翻译当前网页');
+    expect(createTranslator('ja')('translatePage')).toBe('このページを二言語翻訳');
+    expect(createTranslator('ko')('translatePage')).toBe('현재 페이지 이중언어 번역');
   });
 });
 

@@ -1,7 +1,8 @@
 import { useState } from 'preact/hooks';
+import { createTranslator } from '@/core/i18n';
 import { SUPPORTED_LANGS } from '@/core/languages';
 import { xCharCount } from '@/core/parsers';
-import type { ComposeDirection, ComposeVariant, TargetLang } from '@/core/types';
+import type { ComposeDirection, ComposeVariant, TargetLang, UiLang } from '@/core/types';
 
 export interface ProfileSummary {
   id: string;
@@ -12,6 +13,8 @@ export interface ProfileSummary {
 }
 
 export interface ComposePanelProps {
+  uiLang: UiLang;
+  shortcutLabel: string;
   theme: 'light' | 'dim' | 'dark';
   origDraft: string;
   targetLang: TargetLang;
@@ -35,6 +38,8 @@ export interface ComposePanelProps {
 }
 
 export function ComposePanel({
+  uiLang,
+  shortcutLabel,
   theme,
   origDraft,
   targetLang,
@@ -56,17 +61,17 @@ export function ComposePanel({
   onCopy,
   onClose,
 }: ComposePanelProps) {
+  const t = createTranslator(uiLang);
   const [refinement, setRefinement] = useState('');
 
   return (
     <div class="plx-panel" data-theme={theme}>
       <div class="plx-head">
         <div class="plx-title">
-          <span class="plx-badge">Paraline · 5 选写作</span>
+          <span class="plx-badge">{t('composeBadge')}</span>
           <select
             class="plx-prof"
             value={targetLang}
-            title="切换输出目标语言（20 种全语种）"
             onChange={(e) => onChangeTargetLang((e.target as HTMLSelectElement).value as TargetLang)}
           >
             {SUPPORTED_LANGS.map((l) => (
@@ -79,12 +84,11 @@ export function ComposePanel({
             <select
               class="plx-prof"
               value={activeProfileId}
-              title="切换 BYOK 模型配置"
               onChange={(e) => onChangeProfile((e.target as HTMLSelectElement).value)}
             >
               {profiles.map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.ready ? p.label : `${p.label}（未填 Key）`}
+                  {p.ready ? p.label : `${p.label}${t('noKeyTag')}`}
                 </option>
               ))}
             </select>
@@ -94,7 +98,7 @@ export function ComposePanel({
         <div class="plx-actions">
           {selectedIdx >= 0 && (
             <button type="button" class="plx-btn plx-btn-orig" onClick={onRestoreOriginal}>
-              恢复原稿
+              {t('restoreOrig')}
             </button>
           )}
           <button
@@ -103,21 +107,21 @@ export function ComposePanel({
             disabled={loading}
             onClick={() => onGenerate({ refinement: refinement.trim(), regenerate: true })}
           >
-            {loading ? '生成中…' : '换一批'}
+            {loading ? t('generating') : t('regenerate')}
           </button>
           {fromSend && (
             <button type="button" class="plx-btn plx-btn-sendzh" onClick={onSendOriginal}>
-              原样发送
+              {t('sendOrig')}
             </button>
           )}
-          <button type="button" class="plx-close" title="关闭面板 (Esc)" onClick={onClose}>
+          <button type="button" class="plx-close" title="Esc" onClick={onClose}>
             ×
           </button>
         </div>
       </div>
 
       <div class="plx-draft">
-        <b>原稿：</b>
+        <b>{t('draftLabel')}</b>
         {origDraft}
       </div>
 
@@ -125,7 +129,7 @@ export function ComposePanel({
         <input
           type="text"
           value={refinement}
-          placeholder="微调要求（可选）：如「更短」「语气更犀利」「不要用 emoji」… 回车重生成"
+          placeholder={t('refinePlaceholder')}
           onInput={(e) => setRefinement((e.target as HTMLInputElement).value)}
           onKeyDown={(e) => {
             e.stopPropagation();
@@ -141,7 +145,7 @@ export function ComposePanel({
           disabled={loading}
           onClick={() => onGenerate({ refinement: refinement.trim(), regenerate: false })}
         >
-          按要求重译
+          {t('refineBtn')}
         </button>
       </div>
 
@@ -174,11 +178,11 @@ export function ComposePanel({
                   <span class="plx-en">{d.enName}</span>
                 </div>
                 <div class="plx-meta">
-                  {selectedIdx === i && <span class="plx-picked">✓ 已填入</span>}
+                  {selectedIdx === i && <span class="plx-picked">{t('appliedTag')}</span>}
                   {hasText ? (
                     <>
                       <span class={`plx-cnt ${count > 280 ? 'over' : count > 240 ? 'warn' : ''}`}>
-                        {count > 280 ? `${count}/280 长推` : `${count}/280`}
+                        {count}/280
                       </span>
                       <button
                         type="button"
@@ -188,11 +192,11 @@ export function ComposePanel({
                           onCopy(i, v.text);
                         }}
                       >
-                        复制
+                        {t('copy')}
                       </button>
                     </>
                   ) : loading ? (
-                    <span class="plx-cnt">思考中…</span>
+                    <span class="plx-cnt">{t('thinking')}</span>
                   ) : null}
                 </div>
               </div>
@@ -200,7 +204,7 @@ export function ComposePanel({
               {hasText ? (
                 <>
                   <div class="plx-body">{v.text}</div>
-                  {showNotes && v.note && <div class="plx-note">语气：{v.note}</div>}
+                  {showNotes && v.note && <div class="plx-note">{t('tonePrefix')}{v.note}</div>}
                 </>
               ) : loading ? (
                 <>
@@ -208,7 +212,7 @@ export function ComposePanel({
                   <div class="plx-skel short" />
                 </>
               ) : (
-                <div class="plx-note">{error ? '未生成' : '暂无内容，可点「换一批」重试'}</div>
+                <div class="plx-note">{error ? '—' : t('regenerate')}</div>
               )}
             </div>
           );
@@ -216,12 +220,8 @@ export function ComposePanel({
       </div>
 
       <div class="plx-foot">
-        <span>
-          {selectedIdx >= 0
-            ? '已填入输入框 · 可自由微调后点击 X 原生发送按钮'
-            : '点击任一方向直接填入输入框 · 微调后再发送'}
-        </span>
-        <span>Esc 关闭 · Alt+E 唤起</span>
+        <span>{t('footFillTip')}</span>
+        <span>{t('footKeys', { key: shortcutLabel || '—' })}</span>
       </div>
     </div>
   );

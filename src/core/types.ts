@@ -1,6 +1,8 @@
+import type { UiLang } from './i18n';
 import type { TargetLang } from './languages';
+import type { ShortcutBinding, ShortcutsConfig } from './shortcuts';
 
-export type { TargetLang };
+export type { ShortcutBinding, ShortcutsConfig, TargetLang, UiLang };
 
 export type ProviderId = 'claude' | 'openai' | 'gemini' | 'deepseek' | 'openrouter' | 'custom';
 export type ApiType = 'anthropic' | 'openai';
@@ -65,9 +67,11 @@ export interface XComposerSettings {
 }
 
 export interface AppSettings {
+  uiLang: UiLang;
   targetLang: TargetLang;
   fallbackToGoogle: boolean;
   cacheEnabled: boolean;
+  shortcuts: ShortcutsConfig;
   profiles: ModelProfile[];
   activeProfileId: string;
   routing: SceneRouting;
