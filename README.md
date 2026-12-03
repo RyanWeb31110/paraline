@@ -1,34 +1,42 @@
-# Paraline
+# Paraline — AI Read & Write
 
-Open-source **BYOK (Bring Your Own Key) Read & Write Bilingual Extension** for Chrome — built with **Preact + Tailwind CSS + Vite + TypeScript**.
+Open-source, **own-API-key Read & Write AI Extension** for Chrome & Edge — built with **Preact + Tailwind CSS v4 + Vite + TypeScript**. Zero subscriptions, zero backend servers, 100% local privacy.
 
-## Why Paraline?
+## Features
 
-Most translation extensions only focus on **reading**. Paraline pairs **20+ language** BYOK bilingual reading with a **Site-Aware Multilingual 5-Direction Native Composer** built for global builders, researchers, and creators:
+1. **Smart Web Bilingual Reading (`⌥T` / `Alt+T`)**
+   - **4 Display Modes**: Bilingual Stacked, Replace Original, Replace + Hover Original Popover, and Hover-to-Translate.
+   - **4 Visual Styles**: Minimal Borderless, Left Accent Line, Dim Original, and Dashed Underline.
+   - **3 Scopes**: Smart Full Page (Article + Nav + TOC + Footer), Main Content Only, and Force All — preserves icons & original button structure.
+   - **Smart Scroll-Settle Preload**: Asymmetric 1-screen downward preload that drops rapidly scrolled-past sections to save tokens.
+   - **Per-site preference memory**, selection quick-translate bubble, custom Mac/Windows shortcuts, and a freely draggable magnetic edge-tucking floating orb.
 
-1. **Universal Multilingual 5-Direction Composer (`Alt+E`, 20+ Languages)**
-   - Draft in **any language** and stream 5 native-level variations in **any of 20 target languages** (English, Simplified/Traditional Chinese, Japanese, Korean, Spanish, French, German, Portuguese, Russian, Italian, Arabic, Hindi, Thai, Vietnamese, Indonesian, Turkish, Polish, Dutch, Ukrainian) — switch output language on the fly right inside the panel!
-   - **X / Twitter**: Deep Draft.js Fiber bridge, 5 customizable styles, weighted 280-char counter, optional send interception, and reply-language follow.
-   - **GitHub**: Auto-extracts Issue/PR context — Concise Dev, Polite Maintainer, Structured Issue/RFC, Constructive Code Review, Friendly OSS.
-   - **Reddit / Hacker News / Product Hunt**: Authentic Native, Sharp & Direct, Show HN Builder (zero marketing fluff), Helpful Breakdown, Discussion Starter.
-   - **Gmail / Outlook / LinkedIn**: Warm & Crisp, Executive Brief, Formal & Polished, Friendly Outreach, Polite Pushback.
-   - **Any Website Input**: Press `Alt+E` (or click the floating hint pill) in any `<textarea>`, `<input>`, or `[contenteditable]` — works seamlessly with React/Vue controlled inputs and rich-text editors.
-2. **Web Bilingual Translation (`Alt+T`)** — Viewport lazy-loaded bilingual/replace page translation, Shadow DOM floating dock, selection quick-translate, domain rules, and IndexedDB local cache.
-3. **Video Bilingual Subtitles** — `MAIN`-world subtitle interceptor for YouTube (`timedtext`) and Bilibili (`bcc`) with a fullscreen-safe bilingual overlay.
-4. **PDF Bilingual Reader** — Built-in `PDF.js` split-pane reader supporting local drag-and-drop & online PDF URLs, streaming BYOK paragraph translation, and Markdown export.
+2. **Deep X (Twitter) Integration**
+   - **One-Click Post & Bio Translation**: Subtle button under foreign-language posts, profile bios, and sidebar user cards; streams a Light/Dim/Dark-adaptive card with **Hide Original**, Copy, Retry, Collapse, and instant cached auto-expand on revisit.
+   - **X Articles Progressive Translation**: Frosted-glass sticky progress bar with scroll-on-demand translation, Pause/Resume, Hide Original toggle, and Restore.
+   - **5-Style Native Post Composer**: Draft.js bridge, weighted 280-char counter, custom Shadow-DOM dropdowns, optional send interception, and reply-language matching.
 
-## BYOK Engine & Per-Scene Model Routing
+3. **Site-Aware 5-Style Multilingual Writer (`⌥E` / `Alt+E`, 20+ Languages)**
+   - Draft in **any language** and stream 5 distinct native-level versions in **any of 20 target languages**.
+   - **5 Customizable Scene Presets**: X Post, GitHub / OSS (auto-reads Issue/PR context), Reddit / HN / Product Hunt, Gmail / Outlook / LinkedIn, and General Writing.
+   - **Distraction-Free Whitelist Scope**: Auto-hint pill appears only in multiline writing boxes on whitelisted sites (ignores search bars), with one-click site mute — while `⌥E` / `Alt+E` remains available on any page.
 
-- Supports **Claude (Anthropic)**, **OpenAI**, **Gemini**, **DeepSeek**, **OpenRouter**, and any **OpenAI-compatible custom relay / local Ollama**.
-- Route **Web / Video / PDF reading** to fast, low-cost models (e.g. Gemini Flash / DeepSeek) and route **5-direction English writing** to flagship models (e.g. Claude Sonnet / GPT-4o).
-- Optional free **Google Translate** fallback when no API key is configured.
-- 100% local — no backend server; API keys stay strictly in `chrome.storage.local`.
+4. **Video Bilingual Subtitles & Built-in PDF Bilingual Reader**
+   - **YouTube & Bilibili**: `MAIN`-world subtitle interceptor with fullscreen-safe bilingual overlay, playback-window prefetching, and local caching.
+   - **PDF.js Split-Pane Reader**: Drag-and-drop local PDFs or paste online URLs (e.g., arXiv papers) with two-column reading order, watermark filtering, chunked parallel streaming, auto-restored local cache, and Markdown export.
+
+5. **Native AI Protocols & Zero-Waste Local Cache**
+   - **Native Protocols**: Google Gemini (`generateContent` / `streamGenerateContent`), Anthropic Claude (`messages`), OpenAI, DeepSeek, OpenRouter, custom relays, and local Ollama — with zero-token endpoint/model auto-detection and a searchable model combobox.
+   - **Per-Scene Model Routing** + optional free Google Translate fallback.
+   - **Per-Channel & Per-Model 64-bit IndexedDB LRU Cache** (10,000 entries) with savings stats, within-batch dedup, and JSON export/import backup.
+   - **5 UI Languages**: English, 简体中文, 繁體中文, 日本語, 한국어.
 
 ## Development & Packaging
 
 ```bash
 pnpm install
-pnpm run icons
+pnpm run icons     # Regenerate extension PNG icons
+pnpm run typecheck # TypeScript check
 pnpm run build     # Build unpacked extension to dist/
 pnpm run zip       # Package release/paraline-v0.1.0.zip for Chrome/Edge Web Store
 pnpm run test      # Run unit tests
