@@ -7,6 +7,7 @@ import { formatShortcut, matchesShortcut } from '@/core/shortcuts';
 import { loadSettings, onSettingsChanged, patchSettings } from '@/core/storage';
 import type { AppSettings, ComposeDirection, ComposeVariant, TargetLang } from '@/core/types';
 import { COMPOSE_PANEL_CSS, ComposePanel, type ProfileSummary } from './ComposePanel';
+import { XTweetTranslator } from './TweetTranslator';
 
 declare global {
   interface Window {
@@ -677,6 +678,10 @@ interface PanelState {
     true,
   );
 
+  // One-click per-tweet translator under foreign-language posts on X
+  const tweetTranslator = new XTweetTranslator(settings, detectXTheme);
+  tweetTranslator.start();
+
   // Observe X DOM updates for composers
   let scanTimer: number | null = null;
   const mo = new MutationObserver(() => {
@@ -691,6 +696,7 @@ interface PanelState {
 
   onSettingsChanged((next) => {
     settings = next;
+    tweetTranslator.updateSettings(next);
     syncComposerToolbars();
     for (const st of openPanels) {
       st.directions = next.xComposer.directions;

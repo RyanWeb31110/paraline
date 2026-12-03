@@ -843,6 +843,24 @@ export function OptionsApp() {
                     </label>
 
                     <label class="flex items-center justify-between text-sm cursor-pointer">
+                      <span>{t('enableXTweetTranslate')}</span>
+                      <input
+                        type="checkbox"
+                        class="accent-indigo-600 w-4 h-4"
+                        checked={settings.xComposer.tweetTranslateButton}
+                        onChange={() =>
+                          void commit({
+                            ...settings,
+                            xComposer: {
+                              ...settings.xComposer,
+                              tweetTranslateButton: !settings.xComposer.tweetTranslateButton,
+                            },
+                          })
+                        }
+                      />
+                    </label>
+
+                    <label class="flex items-center justify-between text-sm cursor-pointer">
                       <span>{t('enableGoogleFallback')}</span>
                       <input
                         type="checkbox"

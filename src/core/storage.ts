@@ -76,6 +76,7 @@ export function getDefaultSettings(): AppSettings {
     },
     xComposer: {
       enabled: true,
+      tweetTranslateButton: true,
       interceptSend: true,
       showNotes: true,
       keepOriginal: false,

@@ -238,6 +238,14 @@ const zhCN = {
   keepOrigOffTitle: '点亮后可直接发送原语言，不弹出 5 选面板',
   dirNameLabel: '方向名称',
   dirTagLabel: '英文标签（给模型参考）',
+  enableXTweetTranslate: '在 X (Twitter) 推文正文下方显示「翻译推文」快捷按钮（仅外语推文显示）',
+  xTweetTranslateBtn: '翻译推文',
+  xTweetExpandBtn: '展开译文',
+  xTweetHideOrig: '只看译文',
+  xTweetShowOrig: '显示原文',
+  xTweetRetranslate: '重译',
+  xTweetCollapse: '收起',
+  xTweetCopied: '✓ 已复制',
 };
 
 export type I18nKey = keyof typeof zhCN;
@@ -458,6 +466,14 @@ const zhTW: Dict = {
   keepOrigOffTitle: '點亮後可直接發送原語言，不彈出 5 選面板',
   dirNameLabel: '方向名稱',
   dirTagLabel: '英文標籤（供模型參考）',
+  enableXTweetTranslate: '在 X (Twitter) 貼文正文下方顯示「翻譯貼文」快捷按鈕（僅外語貼文顯示）',
+  xTweetTranslateBtn: '翻譯貼文',
+  xTweetExpandBtn: '展開譯文',
+  xTweetHideOrig: '只看譯文',
+  xTweetShowOrig: '顯示原文',
+  xTweetRetranslate: '重譯',
+  xTweetCollapse: '收起',
+  xTweetCopied: '✓ 已複製',
 };
 
 const en: Dict = {
@@ -675,6 +691,14 @@ const en: Dict = {
   keepOrigOffTitle: 'Turn on to post your draft as-is without opening 5-Style',
   dirNameLabel: 'Direction Name',
   dirTagLabel: 'Style Tag (EN)',
+  enableXTweetTranslate: 'Show one-click "Translate post" button under foreign-language posts on X (Twitter)',
+  xTweetTranslateBtn: 'Translate post',
+  xTweetExpandBtn: 'Show translation',
+  xTweetHideOrig: 'Hide original',
+  xTweetShowOrig: 'Show original',
+  xTweetRetranslate: 'Retry',
+  xTweetCollapse: 'Hide',
+  xTweetCopied: '✓ Copied',
 };
 
 const ja: Dict = {
@@ -892,6 +916,14 @@ const ja: Dict = {
   keepOrigOffTitle: 'オンにすると 5 スタイルを開かず原文のまま投稿できます',
   dirNameLabel: 'スタイル名',
   dirTagLabel: '英語タグ（モデル参照用）',
+  enableXTweetTranslate: 'X (Twitter) の外国語ポスト下に「ポストを翻訳」ボタンを表示',
+  xTweetTranslateBtn: 'ポストを翻訳',
+  xTweetExpandBtn: '訳文を表示',
+  xTweetHideOrig: '原文を隠す',
+  xTweetShowOrig: '原文を表示',
+  xTweetRetranslate: '再翻訳',
+  xTweetCollapse: '閉じる',
+  xTweetCopied: '✓ コピー済み',
 };
 
 const ko: Dict = {
@@ -1109,6 +1141,14 @@ const ko: Dict = {
   keepOrigOffTitle: '켜면 5스타일 패널을 열지 않고 원문 그대로 게시합니다',
   dirNameLabel: '스타일 이름',
   dirTagLabel: '영문 태그 (모델 참고용)',
+  enableXTweetTranslate: 'X (Twitter) 외국어 게시물 아래에 「게시물 번역」 버튼 표시',
+  xTweetTranslateBtn: '게시물 번역',
+  xTweetExpandBtn: '번역 펼치기',
+  xTweetHideOrig: '원문 숨기기',
+  xTweetShowOrig: '원문 보기',
+  xTweetRetranslate: '다시 번역',
+  xTweetCollapse: '접기',
+  xTweetCopied: '✓ 복사됨',
 };
 
 const UI_DICT: Record<ResolvedUiLang, Dict> = {

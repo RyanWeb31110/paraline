@@ -74,6 +74,7 @@ export interface VideoSettings {
 
 export interface XComposerSettings {
   enabled: boolean;
+  tweetTranslateButton: boolean;
   interceptSend: boolean;
   showNotes: boolean;
   keepOriginal: boolean;

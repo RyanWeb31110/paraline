@@ -240,19 +240,21 @@ chrome.runtime.onConnect.addListener((port) => {
       };
 
       const sent = new Set<number>();
+      const skipCache = Boolean(msg.skipCache);
       const modelTag = profile ? `${profile.provider}:${profile.model}` : 'google';
+      const engineName = profile ? profile.label : 'Google Translate';
       const keyById = new Map<number, string>();
 
-      // Cache check first
+      // Cache check first (unless user explicitly requested re-translate via skipCache)
       const uncached: BatchTranslateItem[] = [];
       for (const it of items) {
         const key = makeCacheKey(it.text, targetLang, domain, modelTag);
         keyById.set(it.id, key);
-        if (settings.cacheEnabled) {
+        if (settings.cacheEnabled && !skipCache) {
           const cached = await getCached(key);
           if (cached) {
             sent.add(it.id);
-            post({ type: 'item', id: it.id, text: cached, cached: true });
+            post({ type: 'item', id: it.id, text: cached, cached: true, engine: engineName });
             continue;
           }
         }
@@ -260,7 +262,7 @@ chrome.runtime.onConnect.addListener((port) => {
       }
 
       if (uncached.length === 0) {
-        post({ type: 'done', engine: `${modelTag} (cache)` });
+        post({ type: 'done', engine: engineName, cached: true });
         return;
       }
 
@@ -280,7 +282,7 @@ chrome.runtime.onConnect.addListener((port) => {
             onItem: (id, text) => {
               if (sent.has(id)) return;
               sent.add(id);
-              post({ type: 'item', id, text });
+              post({ type: 'item', id, text, engine: engineName });
               if (settings.cacheEnabled) {
                 const k = keyById.get(id);
                 if (k) void setCached(k, text);
@@ -307,7 +309,7 @@ chrome.runtime.onConnect.addListener((port) => {
               const g = await googleTranslate(it.text, targetLang);
               if (g && !sent.has(it.id)) {
                 sent.add(it.id);
-                post({ type: 'item', id: it.id, text: g, fallback: true });
+                post({ type: 'item', id: it.id, text: g, fallback: true, engine: 'Google Translate' });
               }
             } catch {}
           }),
