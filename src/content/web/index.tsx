@@ -95,6 +95,7 @@ declare global {
           style={effectivePrefs.style}
           scope={effectivePrefs.scope}
           rememberedForSite={Boolean(host && settings.web.sitePrefs?.[host])}
+          fabPos={settings.web.fabPos}
           showFloatingBall={settings.web.showFloatingBall}
           selectionEnabled={settings.web.selectionTranslate}
           universalComposeEnabled={settings.web.universalCompose}
@@ -104,6 +105,11 @@ declare global {
           onDismissHoverOriginal={() => {
             hoverOriginal = null;
             rerender();
+          }}
+          onChangeFabPos={(fabPos) => {
+            settings = { ...settings, web: { ...settings.web, fabPos } };
+            rerender();
+            void patchSettings((prev) => ({ ...prev, web: { ...prev.web, fabPos } }));
           }}
           onToggleTranslate={() => translator.toggle()}
           onSwitchDisplayMode={(displayMode: DisplayMode) => applyPrefChange({ displayMode })}

@@ -66,6 +66,7 @@ export function getDefaultSettings(): AppSettings {
       autoDomains: [],
       excludedDomains: [],
       sitePrefs: {},
+      fabPos: { docked: true, side: 'right', xRatio: 1, yRatio: 0.78 },
     },
     video: {
       enabled: true,
@@ -163,6 +164,21 @@ export function normalizeSettings(raw?: Partial<AppSettings> | null): AppSetting
               }),
             )
           : {},
+      fabPos:
+        raw.web?.fabPos && typeof raw.web.fabPos === 'object'
+          ? {
+              docked: raw.web.fabPos.docked ?? true,
+              side: raw.web.fabPos.side === 'left' ? 'left' : 'right',
+              xRatio:
+                typeof raw.web.fabPos.xRatio === 'number'
+                  ? Math.max(0, Math.min(1, raw.web.fabPos.xRatio))
+                  : 1,
+              yRatio:
+                typeof raw.web.fabPos.yRatio === 'number'
+                  ? Math.max(0.05, Math.min(0.95, raw.web.fabPos.yRatio))
+                  : 0.78,
+            }
+          : def.web.fabPos,
     },
     video: {
       ...def.video,

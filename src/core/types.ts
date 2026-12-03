@@ -44,6 +44,13 @@ export interface SceneRouting {
   xCompose: string;
 }
 
+export interface FabPosition {
+  docked: boolean;
+  side: 'left' | 'right';
+  xRatio: number;
+  yRatio: number;
+}
+
 export interface WebSettings {
   displayMode: DisplayMode;
   style: BilingualStyle;
@@ -55,6 +62,7 @@ export interface WebSettings {
   autoDomains: string[];
   excludedDomains: string[];
   sitePrefs: Record<string, SiteWebPref>;
+  fabPos: FabPosition;
 }
 
 export interface VideoSettings {

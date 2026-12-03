@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { createTranslator } from '@/core/i18n';
-import type { BilingualStyle, DisplayMode, TranslateScope, UiLang } from '@/core/types';
+import type { BilingualStyle, DisplayMode, FabPosition, TranslateScope, UiLang } from '@/core/types';
 import type { HoverOriginalInfo } from './translator';
 
 interface FloatingWidgetProps {
@@ -11,6 +11,7 @@ interface FloatingWidgetProps {
   style: BilingualStyle;
   scope: TranslateScope;
   rememberedForSite: boolean;
+  fabPos: FabPosition;
   showFloatingBall: boolean;
   selectionEnabled: boolean;
   universalComposeEnabled: boolean;
@@ -18,6 +19,7 @@ interface FloatingWidgetProps {
   composeShortcutLabel: string;
   hoverOriginal: HoverOriginalInfo | null;
   onDismissHoverOriginal: () => void;
+  onChangeFabPos: (next: FabPosition) => void;
   onToggleTranslate: () => void;
   onSwitchDisplayMode: (mode: DisplayMode) => void;
   onSwitchStyle: (style: BilingualStyle) => void;
@@ -38,6 +40,21 @@ interface SelectionState {
   error: string;
 }
 
+const FAB_SIZE = 40;
+const EDGE_SNAP_PX = 56;
+const MARGIN_Y = 16;
+
+function resolveCoords(pos: FabPosition, vw: number, vh: number): { x: number; y: number } {
+  const maxY = Math.max(MARGIN_Y, vh - FAB_SIZE - MARGIN_Y);
+  const y = Math.round(Math.max(MARGIN_Y, Math.min(maxY, pos.yRatio * (vh - FAB_SIZE))));
+  if (pos.docked) {
+    return { x: pos.side === 'left' ? 0 : Math.max(0, vw - FAB_SIZE), y };
+  }
+  const maxX = Math.max(8, vw - FAB_SIZE - 8);
+  const x = Math.round(Math.max(8, Math.min(maxX, pos.xRatio * (vw - FAB_SIZE))));
+  return { x, y };
+}
+
 export function FloatingWidget({
   uiLang,
   hostname,
@@ -46,6 +63,7 @@ export function FloatingWidget({
   style,
   scope,
   rememberedForSite,
+  fabPos,
   showFloatingBall,
   selectionEnabled,
   universalComposeEnabled,
@@ -53,6 +71,7 @@ export function FloatingWidget({
   composeShortcutLabel,
   hoverOriginal,
   onDismissHoverOriginal,
+  onChangeFabPos,
   onToggleTranslate,
   onSwitchDisplayMode,
   onSwitchStyle,
@@ -66,10 +85,29 @@ export function FloatingWidget({
   const [expanded, setExpanded] = useState(false);
   const [copiedOrig, setCopiedOrig] = useState(false);
   const [sel, setSel] = useState<SelectionState | null>(null);
+  const [vp, setVp] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
+  const [dragging, setDragging] = useState(false);
+  const [dragXY, setDragXY] = useState<{ x: number; y: number } | null>(null);
+
+  const leaveTimerRef = useRef<number | null>(null);
+  const dragStateRef = useRef<{
+    startClientX: number;
+    startClientY: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+  const suppressNextClickRef = useRef(false);
 
   useEffect(() => {
     setCopiedOrig(false);
   }, [hoverOriginal?.orig]);
+
+  useEffect(() => {
+    const onResize = () => setVp({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     if (!selectionEnabled) {
@@ -116,16 +154,120 @@ export function FloatingWidget({
     }
   };
 
-  // Position Hover Original Popover safely inside viewport without layout shift
+  // Drag handlers on the floating orb
+  const coords = dragXY || resolveCoords(fabPos, vp.w, vp.h);
+
+  const handlePointerDown = (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    const cur = resolveCoords(fabPos, vp.w, vp.h);
+    dragStateRef.current = {
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      startX: cur.x,
+      startY: cur.y,
+      moved: false,
+    };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e: PointerEvent) => {
+    const ds = dragStateRef.current;
+    if (!ds) return;
+    const dx = e.clientX - ds.startClientX;
+    const dy = e.clientY - ds.startClientY;
+    if (!ds.moved && Math.hypot(dx, dy) < 4) return;
+
+    if (!ds.moved) {
+      ds.moved = true;
+      setDragging(true);
+      setExpanded(false);
+    }
+    const nx = Math.max(0, Math.min(vp.w - FAB_SIZE, ds.startX + dx));
+    const ny = Math.max(MARGIN_Y, Math.min(vp.h - FAB_SIZE - MARGIN_Y, ds.startY + dy));
+    setDragXY({ x: nx, y: ny });
+  };
+
+  const handlePointerUp = (e: PointerEvent) => {
+    const ds = dragStateRef.current;
+    if (!ds) return;
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {}
+    dragStateRef.current = null;
+
+    if (!ds.moved) return;
+
+    suppressNextClickRef.current = true;
+    window.setTimeout(() => {
+      suppressNextClickRef.current = false;
+    }, 120);
+
+    const finalX = Math.max(0, Math.min(vp.w - FAB_SIZE, ds.startX + (e.clientX - ds.startClientX)));
+    const finalY = Math.max(MARGIN_Y, Math.min(vp.h - FAB_SIZE - MARGIN_Y, ds.startY + (e.clientY - ds.startClientY)));
+
+    const nearLeft = finalX <= EDGE_SNAP_PX;
+    const nearRight = finalX >= vp.w - FAB_SIZE - EDGE_SNAP_PX;
+    const docked = nearLeft || nearRight;
+    const side: 'left' | 'right' = nearLeft ? 'left' : nearRight ? 'right' : finalX + FAB_SIZE / 2 < vp.w / 2 ? 'left' : 'right';
+
+    const nextPos: FabPosition = {
+      docked,
+      side,
+      xRatio: docked ? (side === 'left' ? 0 : 1) : finalX / Math.max(1, vp.w - FAB_SIZE),
+      yRatio: finalY / Math.max(1, vp.h - FAB_SIZE),
+    };
+
+    setDragging(false);
+    setDragXY(null);
+    onChangeFabPos(nextPos);
+  };
+
+  const cancelLeave = () => {
+    if (leaveTimerRef.current) {
+      clearTimeout(leaveTimerRef.current);
+      leaveTimerRef.current = null;
+    }
+  };
+
+  const handleDockEnter = () => {
+    if (dragging) return;
+    cancelLeave();
+    setExpanded(true);
+  };
+
+  const handleDockLeave = () => {
+    if (dragging) return;
+    cancelLeave();
+    leaveTimerRef.current = window.setTimeout(() => {
+      setExpanded(false);
+    }, 180);
+  };
+
+  // Smart 4-quadrant panel direction so panel never clips outside viewport
+  const onLeftHalf = coords.x + FAB_SIZE / 2 < vp.w / 2;
+  const openUpward = coords.y + FAB_SIZE / 2 > vp.h * 0.45;
+  const isTucked = !dragging && !expanded && fabPos.docked;
+  const dockEdgeClass =
+    !dragging && fabPos.docked
+      ? fabPos.side === 'left'
+        ? isTucked
+          ? 'dock-left tucked'
+          : 'dock-left'
+        : isTucked
+          ? 'dock-right tucked'
+          : 'dock-right'
+      : 'free';
+
+  // Hover Original Popover positioning
   const hoverPopStyle = (() => {
     if (!hoverOriginal) return undefined;
     const { rect } = hoverOriginal;
     const popW = 360;
-    const left = Math.min(window.innerWidth - popW - 14, Math.max(12, rect.left));
+    const left = Math.min(vp.w - popW - 14, Math.max(12, rect.left));
     const preferTop = rect.top > 130;
     return preferTop
-      ? { left: `${left}px`, bottom: `${Math.max(12, window.innerHeight - rect.top + 8)}px` }
-      : { left: `${left}px`, top: `${Math.min(window.innerHeight - 120, rect.bottom + 8)}px` };
+      ? { left: `${left}px`, bottom: `${Math.max(12, vp.h - rect.top + 8)}px` }
+      : { left: `${left}px`, top: `${Math.min(vp.h - 120, rect.bottom + 8)}px` };
   })();
 
   const modeOpts: Array<{ id: DisplayMode; label: string }> = [
@@ -152,11 +294,7 @@ export function FloatingWidget({
     <div class="pl-root">
       {/* Hover Original Popover (Zero Layout Shift) */}
       {hoverOriginal && hoverPopStyle && (
-        <div
-          class="pl-orig-pop"
-          style={hoverPopStyle}
-          onMouseLeave={onDismissHoverOriginal}
-        >
+        <div class="pl-orig-pop" style={hoverPopStyle} onMouseLeave={onDismissHoverOriginal}>
           <div class="pl-orig-head">
             <span>{t('hoverOrigTitle')}</span>
             <button
@@ -200,25 +338,23 @@ export function FloatingWidget({
         </div>
       )}
 
-      {/* Right-Edge Translucent Floating Capsule + Compact Control Panel */}
+      {/* Free-Draggable & Edge-Auto-Tucking Floating Orb + Smart Panel */}
       {showFloatingBall && (
         <div
-          class={`pl-dock ${expanded ? 'open' : ''}`}
-          onMouseEnter={() => setExpanded(true)}
-          onMouseLeave={() => setExpanded(false)}
+          class={`pl-anchor ${dragging ? 'dragging' : ''}`}
+          style={{ left: `${coords.x}px`, top: `${coords.y}px` }}
+          onMouseEnter={handleDockEnter}
+          onMouseLeave={handleDockLeave}
         >
-          {expanded && (
-            <div class="pl-panel">
-              <button
-                type="button"
-                class={`pl-cta ${active ? 'on' : ''}`}
-                onClick={onToggleTranslate}
-              >
+          {expanded && !dragging && (
+            <div
+              class={`pl-panel ${onLeftHalf ? 'align-left' : 'align-right'} ${openUpward ? 'open-up' : 'open-down'}`}
+            >
+              <button type="button" class={`pl-cta ${active ? 'on' : ''}`} onClick={onToggleTranslate}>
                 <span>{active ? t('fabRestore') : t('fabTranslate')}</span>
                 {toggleShortcutLabel && <kbd class="pl-kbd">{toggleShortcutLabel}</kbd>}
               </button>
 
-              {/* Mode 4-way selector */}
               <div class="pl-sec">
                 <div class="pl-sec-label">{t('displayMode')}</div>
                 <div class="pl-pills cols-4">
@@ -235,7 +371,6 @@ export function FloatingWidget({
                 </div>
               </div>
 
-              {/* Style 4-way selector (meaningful for bilingual & hover modes) */}
               {(displayMode === 'bilingual' || displayMode === 'hover') && (
                 <div class="pl-sec">
                   <div class="pl-sec-label">{t('transStyle')}</div>
@@ -254,7 +389,6 @@ export function FloatingWidget({
                 </div>
               )}
 
-              {/* Scope 3-way selector */}
               <div class="pl-sec">
                 <div class="pl-sec-label">{t('translateScopeLabel')}</div>
                 <div class="pl-pills cols-3">
@@ -299,9 +433,15 @@ export function FloatingWidget({
 
           <button
             type="button"
-            class={`pl-fab ${active ? 'active' : ''}`}
+            class={`pl-fab ${active ? 'active' : ''} ${dockEdgeClass} ${dragging ? 'dragging' : ''}`}
             title={`Paraline${toggleShortcutLabel ? ` (${toggleShortcutLabel})` : ''}`}
-            onClick={onToggleTranslate}
+            onPointerDown={handlePointerDown}
+            onPointerMove={handlePointerMove}
+            onPointerUp={handlePointerUp}
+            onClick={() => {
+              if (suppressNextClickRef.current) return;
+              onToggleTranslate();
+            }}
           >
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
               <rect x="4" y="6.5" width="13" height="3.2" rx="1.6" fill="currentColor" />
@@ -319,46 +459,72 @@ export const FLOATING_WIDGET_CSS = `
     all: initial;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
   }
-  .pl-dock {
+  .pl-anchor {
     position: fixed;
-    right: 12px;
-    bottom: 84px;
+    width: 40px;
+    height: 40px;
     z-index: 2147483640;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 8px;
+    user-select: none;
+    touch-action: none;
+    transition: left 0.22s cubic-bezier(0.22, 1, 0.36, 1), top 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .pl-anchor.dragging {
+    transition: none;
   }
   .pl-fab {
-    width: 38px;
-    height: 38px;
-    border-radius: 12px;
+    width: 40px;
+    height: 40px;
+    border-radius: 13px;
     border: 1px solid rgba(79, 70, 229, 0.22);
-    background: rgba(255, 255, 255, 0.88);
+    background: rgba(255, 255, 255, 0.92);
     backdrop-filter: blur(10px);
     color: #4f46e5;
-    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.14);
-    cursor: pointer;
+    box-shadow: 0 6px 20px rgba(15, 23, 42, 0.16);
+    cursor: grab;
     display: flex;
     align-items: center;
     justify-content: center;
-    opacity: 0.78;
-    transition: opacity 0.15s ease, transform 0.15s ease, background 0.15s ease;
+    transition:
+      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      border-radius 0.2s ease,
+      opacity 0.18s ease,
+      background 0.16s ease,
+      box-shadow 0.16s ease;
   }
-  .pl-dock:hover .pl-fab,
-  .pl-fab.active {
-    opacity: 1;
+  .pl-fab.dragging {
+    cursor: grabbing;
+    transform: scale(1.06);
+    box-shadow: 0 12px 28px rgba(79, 70, 229, 0.28);
+    transition: none;
   }
-  .pl-fab:hover {
-    transform: translateY(-1px);
+  .pl-fab.dock-right {
+    border-radius: 13px 0 0 13px;
+    border-right: none;
+  }
+  .pl-fab.dock-right.tucked {
+    transform: translateX(52%);
+    opacity: 0.66;
+  }
+  .pl-fab.dock-left {
+    border-radius: 0 13px 13px 0;
+    border-left: none;
+  }
+  .pl-fab.dock-left.tucked {
+    transform: translateX(-52%);
+    opacity: 0.66;
   }
   .pl-fab.active {
     background: linear-gradient(135deg, #4f46e5, #06b6d4);
     color: #fff;
     border-color: transparent;
   }
+  .pl-fab.active.tucked {
+    opacity: 0.82;
+  }
+
   .pl-panel {
-    width: 264px;
+    position: absolute;
+    width: 266px;
     background: rgba(255, 255, 255, 0.97);
     backdrop-filter: blur(14px);
     border: 1px solid rgba(15, 23, 42, 0.1);
@@ -368,7 +534,13 @@ export const FLOATING_WIDGET_CSS = `
     display: flex;
     flex-direction: column;
     gap: 9px;
+    animation: pl-fade 0.14s ease;
   }
+  .pl-panel.align-right { right: 8px; }
+  .pl-panel.align-left { left: 8px; }
+  .pl-panel.open-up { bottom: 48px; }
+  .pl-panel.open-down { top: 48px; }
+
   .pl-cta {
     width: 100%;
     border: none;
