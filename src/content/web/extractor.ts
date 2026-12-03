@@ -1,7 +1,7 @@
 import { isLikelyTargetLang } from '@/core/parsers';
 import type { TargetLang, TranslateScope } from '@/core/types';
 
-export type ElementKind = 'block' | 'heading' | 'compact' | 'nav-item' | 'toc-item';
+export type ElementKind = 'block' | 'heading' | 'compact' | 'toc-item';
 
 export interface ExtractedBlock {
   el: HTMLElement;
@@ -195,21 +195,8 @@ export function classifyElement(el: HTMLElement, text: string): ElementKind {
     if (fs >= 20) return 'heading';
   }
   if (isTopNavItem(el)) {
-    // Pill / CTA buttons with icons or visible fill/border (e.g. "Log in ∨", "Try ChatGPT ↗") stay inline compact
-    try {
-      const cs = getComputedStyle(el);
-      const hasVisibleBg =
-        cs.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
-        cs.backgroundColor !== 'transparent';
-      const hasVisibleBorder =
-        parseFloat(cs.borderTopWidth || '0') > 0 && cs.borderTopStyle !== 'none';
-      if (el.querySelector('svg') || hasVisibleBg || hasVisibleBorder) {
-        return 'compact';
-      }
-    } catch {
-      if (el.querySelector('svg')) return 'compact';
-    }
-    return 'nav-item';
+    // Top navbar links & buttons stay single-line inline compact so fixed-height headers never clip them
+    return 'compact';
   }
   if (isSidebarTocItem(el)) {
     return 'toc-item';

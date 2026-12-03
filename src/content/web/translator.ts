@@ -64,28 +64,6 @@ function ensurePageStyles() {
       letter-spacing: 0;
     }
 
-    /* Top navbar items (Research / Products / Developers): crisp compact 2-line bilingual without horizontal overflow */
-    [data-paraline-kind="nav-item"] {
-      display: inline-flex !important;
-      flex-direction: column !important;
-      justify-content: center !important;
-      align-items: center !important;
-      vertical-align: middle;
-      line-height: 1.15 !important;
-      gap: 1px !important;
-    }
-    [data-paraline-kind="nav-item"] > .paraline-trans {
-      display: block;
-      margin-top: 1px;
-      font-size: 0.78em;
-      line-height: 1.15;
-      opacity: 0.72;
-      padding: 0 !important;
-      border: none !important;
-      background: transparent !important;
-      text-decoration: none !important;
-    }
-
     /* Left sidebar TOC items: neat stacked bilingual right beneath each TOC entry */
     [data-paraline-kind="toc-item"] {
       flex-direction: column !important;
