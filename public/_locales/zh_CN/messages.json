@@ -1,11 +1,11 @@
 {
   "extName": {
-    "message": "Paraline — AI 全语种读写双语：5选写作 + 网页/视频/PDF"
+    "message": "Paraline — AI 双语读写"
   },
   "extShortName": {
     "message": "Paraline"
   },
   "extDesc": {
-    "message": "自带 API Key 零订阅的 20+ 全语种 AI 读写神器：在 X/GitHub/Reddit/Gmail 生成 5 种母语风格，兼顾网页、视频字幕与 PDF。"
+    "message": "自有 API Key 的 AI 双语阅读与 5 选写作助手：支持网页、X、视频字幕与 PDF，零订阅费。"
   }
 }

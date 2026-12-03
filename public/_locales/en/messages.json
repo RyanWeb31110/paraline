@@ -1,11 +1,11 @@
 {
   "extName": {
-    "message": "Paraline — AI Multilingual 5-Style Writer & Translator"
+    "message": "Paraline — AI Read & Write"
   },
   "extShortName": {
     "message": "Paraline"
   },
   "extDesc": {
-    "message": "Use your own API key (no subscription) to read & write in 20+ languages: 5-style native composer on X, GitHub, Reddit & Gmail + Web, Video & PDF."
+    "message": "Own-key AI bilingual translator & 5-style writer for Web, X, YouTube & PDF. Zero subscription."
   }
 }
