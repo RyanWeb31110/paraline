@@ -73,6 +73,7 @@ export function OptionsApp() {
   }, [recordingSlot, settings]);
 
   async function commit(next: AppSettings, toast?: string) {
+    setSettings(next);
     const saved = await saveSettings(next);
     setSettings(saved);
     const t = createTranslator(saved.uiLang);

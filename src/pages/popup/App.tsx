@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { COMPOSE_PRESETS, detectPresetForHost } from '@/core/compose-presets';
 import { UI_LANG_OPTIONS, createTranslator, resolveUiLang } from '@/core/i18n';
 import { SUPPORTED_LANGS } from '@/core/languages';
@@ -7,11 +7,22 @@ import { formatShortcut } from '@/core/shortcuts';
 import { loadSettings, onSettingsChanged, patchSettings } from '@/core/storage';
 import type { AppSettings, DisplayMode, TargetLang, UiLang } from '@/core/types';
 
+const UI_LANG_SHORT: Record<UiLang, string> = {
+  auto: 'Auto',
+  'zh-CN': '简中',
+  'zh-TW': '繁中',
+  en: 'EN',
+  ja: '日本語',
+  ko: '한국어',
+};
+
 export function PopupApp() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [pageActive, setPageActive] = useState(false);
   const [hostname, setHostname] = useState('');
   const [tabId, setTabId] = useState<number | null>(null);
+  const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const langMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     void loadSettings().then(setSettings);
@@ -36,9 +47,26 @@ export function PopupApp() {
     return unsub;
   }, []);
 
+  // Close custom language menu when clicking outside
+  useEffect(() => {
+    if (!langMenuOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (langMenuRef.current && !langMenuRef.current.contains(e.target as Node)) {
+        setLangMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDocDown);
+    return () => document.removeEventListener('mousedown', onDocDown);
+  }, [langMenuOpen]);
+
   if (!settings) {
     return <div class="p-4 text-sm text-slate-500">Loading…</div>;
   }
+
+  const updateSettings = (updater: (prev: AppSettings) => AppSettings) => {
+    setSettings((prev) => (prev ? updater(prev) : prev));
+    void patchSettings(updater);
+  };
 
   const t = createTranslator(settings.uiLang);
   const resolvedUi = resolveUiLang(settings.uiLang);
@@ -57,7 +85,7 @@ export function PopupApp() {
   const isAutoDomain = hostname ? settings.web.autoDomains.includes(hostname) : false;
   const toggleAutoDomain = () => {
     if (!hostname) return;
-    void patchSettings((prev) => {
+    updateSettings((prev) => {
       const exists = prev.web.autoDomains.includes(hostname);
       const autoDomains = exists
         ? prev.web.autoDomains.filter((d) => d !== hostname)
@@ -87,21 +115,51 @@ export function PopupApp() {
         </div>
 
         <div class="flex items-center gap-1.5 shrink-0">
-          <select
-            title={t('uiLangLabel')}
-            value={settings.uiLang}
-            class="text-[11px] px-1.5 py-1.5 rounded-lg border border-slate-200 bg-white text-slate-600 max-w-[82px]"
-            onChange={(e) => {
-              const uiLang = (e.target as HTMLSelectElement).value as UiLang;
-              void patchSettings((prev) => ({ ...prev, uiLang }));
-            }}
-          >
-            {UI_LANG_OPTIONS.map((opt) => (
-              <option key={opt.code} value={opt.code}>
-                {opt.code === 'auto' ? 'Auto' : opt.label}
-              </option>
-            ))}
-          </select>
+          {/* Custom downward dropdown so macOS Chrome Popup never clips native <select> above window bounds */}
+          <div class="relative" ref={langMenuRef}>
+            <button
+              type="button"
+              title={t('uiLangLabel')}
+              onClick={() => setLangMenuOpen((v) => !v)}
+              class="text-xs px-2 py-1.5 rounded-lg border border-slate-200 bg-white hover:border-indigo-400 text-slate-700 font-medium cursor-pointer flex items-center gap-1"
+            >
+              <span>{UI_LANG_SHORT[settings.uiLang]}</span>
+              <svg viewBox="0 0 20 20" width="12" height="12" fill="currentColor" class="opacity-60">
+                <path
+                  fill-rule="evenodd"
+                  d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                  clip-rule="evenodd"
+                />
+              </svg>
+            </button>
+
+            {langMenuOpen && (
+              <div class="absolute right-0 top-full mt-1.5 w-36 rounded-xl bg-white border border-slate-200 shadow-lg py-1 z-50">
+                {UI_LANG_OPTIONS.map((opt) => {
+                  const active = settings.uiLang === opt.code;
+                  return (
+                    <button
+                      key={opt.code}
+                      type="button"
+                      onClick={() => {
+                        setLangMenuOpen(false);
+                        updateSettings((prev) => ({ ...prev, uiLang: opt.code }));
+                      }}
+                      class={`w-full text-left px-3 py-1.5 text-xs flex items-center justify-between cursor-pointer ${
+                        active
+                          ? 'bg-indigo-50 text-indigo-700 font-semibold'
+                          : 'text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <span>{opt.label}</span>
+                      {active && <span>✓</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             class="text-xs px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white hover:border-indigo-400 hover:text-indigo-600 font-medium cursor-pointer"
@@ -135,7 +193,7 @@ export function PopupApp() {
             value={settings.targetLang}
             onChange={(e) => {
               const targetLang = (e.target as HTMLSelectElement).value as TargetLang;
-              void patchSettings((prev) => ({ ...prev, targetLang }));
+              updateSettings((prev) => ({ ...prev, targetLang }));
             }}
           >
             {SUPPORTED_LANGS.map((l) => (
@@ -150,7 +208,7 @@ export function PopupApp() {
             value={settings.web.displayMode}
             onChange={(e) => {
               const displayMode = (e.target as HTMLSelectElement).value as DisplayMode;
-              void patchSettings((prev) => ({ ...prev, web: { ...prev.web, displayMode } }));
+              updateSettings((prev) => ({ ...prev, web: { ...prev.web, displayMode } }));
             }}
           >
             <option value="bilingual">{t('displayBilingual')}</option>
@@ -180,7 +238,7 @@ export function PopupApp() {
           value={settings.activeProfileId}
           onChange={(e) => {
             const activeProfileId = (e.target as HTMLSelectElement).value;
-            void patchSettings((prev) => ({ ...prev, activeProfileId }));
+            updateSettings((prev) => ({ ...prev, activeProfileId }));
           }}
         >
           {settings.profiles.map((p) => (
@@ -209,7 +267,7 @@ export function PopupApp() {
             settings.video.enabled ? 'border-indigo-200 bg-indigo-50/50' : 'border-slate-200 bg-white'
           }`}
           onClick={() =>
-            void patchSettings((prev) => ({
+            updateSettings((prev) => ({
               ...prev,
               video: { ...prev.video, enabled: !prev.video.enabled },
             }))
@@ -236,7 +294,7 @@ export function PopupApp() {
             value={settings.xComposer.composeTargetLang}
             onChange={(e) => {
               const composeTargetLang = (e.target as HTMLSelectElement).value as TargetLang;
-              void patchSettings((prev) => ({
+              updateSettings((prev) => ({
                 ...prev,
                 xComposer: { ...prev.xComposer, composeTargetLang },
               }));
