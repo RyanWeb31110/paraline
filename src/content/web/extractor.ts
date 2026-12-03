@@ -1,7 +1,7 @@
 import { isLikelyTargetLang } from '@/core/parsers';
 import type { TargetLang, TranslateScope } from '@/core/types';
 
-export type ElementKind = 'block' | 'heading' | 'compact';
+export type ElementKind = 'block' | 'heading' | 'compact' | 'nav-item' | 'toc-item';
 
 export interface ExtractedBlock {
   el: HTMLElement;
@@ -55,7 +55,25 @@ const ALWAYS_SKIP_TAGS = new Set([
   'FIGURE',
 ]);
 
-const NAV_CHROME_TAGS = new Set(['NAV', 'HEADER', 'FOOTER']);
+/**
+ * Detects screen-reader-only / visually-hidden elements (e.g., Tailwind `.sr-only` "(opens in a new window)")
+ * so they are never extracted into translated button/link text.
+ */
+export function isVisuallyHidden(el: HTMLElement): boolean {
+  const cls = typeof el.className === 'string' ? el.className : '';
+  if (/(?:^|\s)(?:sr-only|visually-hidden|screen-reader-text|cdk-visually-hidden)(?:\s|$)/i.test(cls)) {
+    return true;
+  }
+  try {
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return true;
+    if (cs.clip === 'rect(0px, 0px, 0px, 0px)' || cs.clipPath === 'inset(50%)') return true;
+    const w = parseFloat(cs.width);
+    const h = parseFloat(cs.height);
+    if (w <= 1 && h <= 1 && cs.overflow === 'hidden' && cs.position === 'absolute') return true;
+  } catch {}
+  return false;
+}
 
 function isIgnoredElement(el: HTMLElement, scope: TranslateScope): boolean {
   let cur: HTMLElement | null = el;
@@ -70,8 +88,12 @@ function isIgnoredElement(el: HTMLElement, scope: TranslateScope): boolean {
       return true;
     }
     if (cur.getAttribute('translate') === 'no' || cur.classList.contains('notranslate')) return true;
-    if (scope !== 'full' && NAV_CHROME_TAGS.has(cur.tagName)) return true;
-    if (scope === 'content' && cur.tagName === 'ASIDE') return true;
+    if (scope === 'content' && (cur.tagName === 'NAV' || cur.tagName === 'HEADER' || cur.tagName === 'FOOTER' || cur.tagName === 'ASIDE')) {
+      return true;
+    }
+    if (scope === 'smart' && cur.tagName === 'FOOTER') {
+      return true;
+    }
     cur = cur.parentElement;
   }
   return false;
@@ -80,8 +102,12 @@ function isIgnoredElement(el: HTMLElement, scope: TranslateScope): boolean {
 function isBrandOrIconOnly(el: HTMLElement): boolean {
   const aria = (el.getAttribute('aria-label') || '').toLowerCase();
   if (aria.includes('home') || aria.includes('logo')) return true;
-  if (el.tagName === 'A' && el.getAttribute('href') === '/' && el.textContent && el.textContent.trim().length <= 16) {
-    return true;
+  if (el.tagName === 'A') {
+    const href = el.getAttribute('href') || '';
+    if ((href === '/' || href === '#') && el.closest('header, nav') && el.querySelector('svg, img')) {
+      const txt = extractCleanText(el);
+      if (txt.length <= 16) return true;
+    }
   }
   return false;
 }
@@ -113,6 +139,7 @@ export function extractCleanText(el: HTMLElement): string {
     const elem = node as HTMLElement;
     if (ALWAYS_SKIP_TAGS.has(elem.tagName)) return;
     if (elem.classList.contains('paraline-trans') || elem.hasAttribute('data-paraline-ignore')) return;
+    if (isVisuallyHidden(elem)) return;
     if (elem.tagName === 'BR') {
       parts.push('\n');
       return;
@@ -136,6 +163,30 @@ export function isTranslatableText(text: string, targetLang: TargetLang): boolea
   return true;
 }
 
+function isTopNavItem(el: HTMLElement): boolean {
+  if (el.closest('header, [role="banner"]')) return true;
+  const nav = el.closest('nav, [role="navigation"]');
+  if (!nav) return false;
+  const nr = nav.getBoundingClientRect();
+  // Horizontal top navbar is wide and short; vertical sidebar TOC is narrow and tall
+  return nr.width > 360 && nr.height > 0 && nr.height <= 120;
+}
+
+function isSidebarTocItem(el: HTMLElement): boolean {
+  if (el.closest('aside')) return true;
+  const nav = el.closest('nav, [role="navigation"]');
+  if (nav) {
+    const nr = nav.getBoundingClientRect();
+    if (nr.height > 120 || nr.width <= 360) return true;
+  }
+  const href = el.tagName === 'A' ? el.getAttribute('href') || '' : el.querySelector('a')?.getAttribute('href') || '';
+  if (href.startsWith('#') && href.length > 1) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 0 && r.width <= 320) return true;
+  }
+  return false;
+}
+
 export function classifyElement(el: HTMLElement, text: string): ElementKind {
   const tag = el.tagName;
   if (tag === 'H1' || tag === 'H2' || tag === 'H3') return 'heading';
@@ -143,12 +194,32 @@ export function classifyElement(el: HTMLElement, text: string): ElementKind {
     const fs = parseFloat(getComputedStyle(el).fontSize || '16');
     if (fs >= 20) return 'heading';
   }
+  if (isTopNavItem(el)) {
+    // Pill / CTA buttons with icons or visible fill/border (e.g. "Log in ∨", "Try ChatGPT ↗") stay inline compact
+    try {
+      const cs = getComputedStyle(el);
+      const hasVisibleBg =
+        cs.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+        cs.backgroundColor !== 'transparent';
+      const hasVisibleBorder =
+        parseFloat(cs.borderTopWidth || '0') > 0 && cs.borderTopStyle !== 'none';
+      if (el.querySelector('svg') || hasVisibleBg || hasVisibleBorder) {
+        return 'compact';
+      }
+    } catch {
+      if (el.querySelector('svg')) return 'compact';
+    }
+    return 'nav-item';
+  }
+  if (isSidebarTocItem(el)) {
+    return 'toc-item';
+  }
   if (
     tag === 'BUTTON' ||
     tag === 'TIME' ||
     el.getAttribute('role') === 'button' ||
     el.getAttribute('role') === 'tab' ||
-    el.closest('nav, header, footer, aside')
+    el.closest('footer')
   ) {
     return 'compact';
   }
@@ -186,6 +257,7 @@ export function findTranslatableBlocks(
   const tryAdd = (el: HTMLElement, requireDirectText: boolean) => {
     if (seen.has(el) || el.dataset.paralineState) return;
     if (isIgnoredElement(el, scope)) return;
+    if (isVisuallyHidden(el)) return;
     if (isBrandOrIconOnly(el)) return;
     let anc = el.parentElement;
     while (anc) {
@@ -213,7 +285,7 @@ export function findTranslatableBlocks(
   // Pass 1: Semantic prose & headings
   scanRoot.querySelectorAll<HTMLElement>(PRIMARY_SELECTOR).forEach((el) => tryAdd(el, false));
 
-  // Pass 2: Interactive links, buttons, TOC items, metadata spans & modern React/Next.js leaf divs
+  // Pass 2: Interactive links, buttons, top navbar items, left TOC items, metadata spans & leaf divs
   if (scope !== 'content') {
     scanRoot.querySelectorAll<HTMLElement>(INTERACTIVE_SELECTOR).forEach((el) => {
       const isControl =
@@ -240,6 +312,7 @@ export function findHoverCandidate(
   for (let depth = 0; cur && depth < 6; depth++, cur = cur.parentElement) {
     if (cur === document.body || cur === document.documentElement) break;
     if (isIgnoredElement(cur, scope)) return null;
+    if (isVisuallyHidden(cur)) return null;
     if (isBrandOrIconOnly(cur)) return null;
     if (hasNestedBlock(cur)) continue;
 

@@ -1,11 +1,28 @@
 import type { AppSettings, BilingualStyle, DisplayMode, TranslateScope } from '@/core/types';
-import { type ElementKind, findHoverCandidate, findTranslatableBlocks } from './extractor';
+import { type ElementKind, findHoverCandidate, findTranslatableBlocks, isVisuallyHidden } from './extractor';
 
 const STYLE_ID = 'paraline-web-styles';
 
 export interface HoverOriginalInfo {
   orig: string;
   rect: { top: number; left: number; bottom: number; width: number };
+}
+
+function isIgnorableWrapperChild(node: ChildNode): boolean {
+  if (node.nodeType === Node.TEXT_NODE) {
+    return !(node.nodeValue || '').trim();
+  }
+  if (node.nodeType === Node.COMMENT_NODE) return true;
+  if (node.nodeType !== Node.ELEMENT_NODE) return false;
+  const el = node as HTMLElement;
+  if (el.tagName === 'SVG' || el.tagName === 'IMG' || el.tagName === 'I') return true;
+  if (isVisuallyHidden(el)) return true;
+  // A wrapper span/div containing only an SVG/img and no visible text
+  if ((el.tagName === 'SPAN' || el.tagName === 'DIV') && el.querySelector('svg, img')) {
+    const txt = (el.innerText || el.textContent || '').trim();
+    if (!txt) return true;
+  }
+  return false;
 }
 
 function ensurePageStyles() {
@@ -43,11 +60,47 @@ function ensurePageStyles() {
       letter-spacing: 0;
     }
 
-    /* Compact UI elements (nav links, buttons, TOC items, tags, dates):
-       in bilingual mode, degrade cleanly to inline replace + hover original popover */
-    [data-paraline-kind="compact"][data-paraline-state="done"] > .paraline-orig {
-      display: none !important;
+    /* Top navbar items (Research / Products / Developers): crisp compact 2-line bilingual without horizontal overflow */
+    [data-paraline-kind="nav-item"] {
+      display: inline-flex !important;
+      flex-direction: column !important;
+      justify-content: center !important;
+      align-items: center !important;
+      vertical-align: middle;
+      line-height: 1.15 !important;
+      gap: 1px !important;
     }
+    [data-paraline-kind="nav-item"] > .paraline-trans {
+      display: block;
+      margin-top: 1px;
+      font-size: 0.78em;
+      line-height: 1.15;
+      opacity: 0.72;
+      padding: 0 !important;
+      border: none !important;
+      background: transparent !important;
+      text-decoration: none !important;
+    }
+
+    /* Left sidebar TOC items: neat stacked bilingual right beneath each TOC entry */
+    [data-paraline-kind="toc-item"] {
+      flex-direction: column !important;
+      align-items: flex-start !important;
+    }
+    [data-paraline-kind="toc-item"] > .paraline-trans {
+      display: block;
+      margin-top: 2px;
+      font-size: 0.9em;
+      line-height: 1.4;
+      opacity: 0.78;
+      padding: 0 !important;
+      border: none !important;
+      background: transparent !important;
+      text-decoration: none !important;
+    }
+
+    /* Compact inline UI controls (buttons like "Read the paper ↗", "Share", dates, tags):
+       in bilingual mode, KEEP original text + icons intact and show subtle inline translation beside it! */
     [data-paraline-kind="compact"] > .paraline-trans {
       display: inline;
       margin-top: 0;
@@ -55,10 +108,15 @@ function ensurePageStyles() {
       border: none !important;
       background: transparent !important;
       text-decoration: none !important;
-      font-size: inherit;
+      font-size: 0.9em;
       font-weight: inherit;
       line-height: inherit;
-      opacity: 1;
+      opacity: 0.78;
+    }
+    html[data-paraline-mode="bilingual"] [data-paraline-kind="compact"][data-paraline-state="done"] > .paraline-trans::before,
+    html[data-paraline-mode="hover"] [data-paraline-kind="compact"][data-paraline-state="done"] > .paraline-trans::before {
+      content: " · ";
+      opacity: 0.55;
     }
 
     /* ---- 4 Tasteful Bilingual Visual Styles ---- */
@@ -76,12 +134,14 @@ function ensurePageStyles() {
 
     /* 3. dim: softly dim original text so translation pops naturally */
     html[data-paraline-mode="bilingual"][data-paraline-style="dim"] [data-paraline-kind="block"][data-paraline-state="done"] > .paraline-orig,
-    html[data-paraline-mode="bilingual"][data-paraline-style="dim"] [data-paraline-kind="heading"][data-paraline-state="done"] > .paraline-orig {
+    html[data-paraline-mode="bilingual"][data-paraline-style="dim"] [data-paraline-kind="heading"][data-paraline-state="done"] > .paraline-orig,
+    html[data-paraline-mode="bilingual"][data-paraline-style="dim"] [data-paraline-kind="toc-item"][data-paraline-state="done"] > .paraline-orig {
       display: inline;
       opacity: 0.48;
     }
     html[data-paraline-style="dim"] [data-paraline-kind="block"] > .paraline-trans,
-    html[data-paraline-style="dim"] [data-paraline-kind="heading"] > .paraline-trans {
+    html[data-paraline-style="dim"] [data-paraline-kind="heading"] > .paraline-trans,
+    html[data-paraline-style="dim"] [data-paraline-kind="toc-item"] > .paraline-trans {
       opacity: 1;
     }
 
@@ -94,7 +154,7 @@ function ensurePageStyles() {
       text-decoration-thickness: 1px;
     }
 
-    /* ---- Replace & Replace-Hover modes: zero vertical expansion ---- */
+    /* ---- Replace & Replace-Hover modes: hide original text while keeping icons intact! ---- */
     html[data-paraline-mode="replace"] [data-paraline-state="done"] > .paraline-orig,
     html[data-paraline-mode="replace-hover"] [data-paraline-state="done"] > .paraline-orig {
       display: none !important;
@@ -110,6 +170,10 @@ function ensurePageStyles() {
       font-weight: inherit !important;
       line-height: inherit !important;
       opacity: 1 !important;
+    }
+    html[data-paraline-mode="replace"] [data-paraline-kind="compact"][data-paraline-state="done"] > .paraline-trans::before,
+    html[data-paraline-mode="replace-hover"] [data-paraline-kind="compact"][data-paraline-state="done"] > .paraline-trans::before {
+      content: none !important;
     }
     html[data-paraline-mode="replace-hover"] [data-paraline-state="done"]:hover {
       outline: 1px dashed rgba(99, 102, 241, 0.32);
@@ -159,7 +223,6 @@ export class WebPageTranslator {
   private queuedIds: number[] = [];
   private flushTimer: number | null = null;
 
-  // Hover timers for replace-hover / compact original popover AND hover-to-translate
   private hoverShowTimer: number | null = null;
   private hoverTranslateTimer: number | null = null;
   private currentHoverOrigEl: HTMLElement | null = null;
@@ -206,21 +269,18 @@ export class WebPageTranslator {
 
     this.syncRootAttrs();
 
-    // Target language changed -> full clean re-run
     if (prevLang !== nextSettings.targetLang) {
       this.stop();
       this.start();
       return;
     }
 
-    // Switched from hover-only to full-page modes -> scan & translate viewport immediately
     if (prevMode === 'hover' && nextPrefs.displayMode !== 'hover') {
       this.setupObservers();
       this.scan(document.body);
       return;
     }
 
-    // Switched to hover-only -> disconnect auto-scan observers (keep already translated cached blocks!)
     if (prevMode !== 'hover' && nextPrefs.displayMode === 'hover') {
       this.io?.disconnect();
       this.io = null;
@@ -229,7 +289,6 @@ export class WebPageTranslator {
       return;
     }
 
-    // Scope changed -> if expanded, scan newly included regions; if narrowed, clean restart
     if (prevScope !== nextPrefs.scope) {
       if (
         (prevScope === 'content' && (nextPrefs.scope === 'smart' || nextPrefs.scope === 'full')) ||
@@ -308,7 +367,6 @@ export class WebPageTranslator {
     this.port = null;
     this.queuedIds = [];
 
-    // Cleanly unwrap .paraline-orig back into host elements without losing original DOM children
     for (const node of this.nodesById.values()) {
       node.transEl.remove();
       if (node.origWrap.parentElement === node.el) {
@@ -369,15 +427,33 @@ export class WebPageTranslator {
     const origWrap = document.createElement('span');
     origWrap.className = 'paraline-orig';
     origWrap.setAttribute('data-paraline-ignore', '1');
-    while (el.firstChild) {
-      origWrap.appendChild(el.firstChild);
-    }
-    el.appendChild(origWrap);
 
     const transEl = document.createElement('span');
     transEl.className = 'paraline-trans paraline-loading';
     transEl.setAttribute('data-paraline-ignore', '1');
     transEl.textContent = '';
+
+    // Preserve leading/trailing pure icon nodes & sr-only spans (e.g. SVG arrows ↗, link icons 🔗) outside .paraline-orig
+    const children = [...el.childNodes];
+    let firstTextIdx = -1;
+    let lastTextIdx = -1;
+    children.forEach((child, idx) => {
+      if (!isIgnorableWrapperChild(child)) {
+        if (firstTextIdx === -1) firstTextIdx = idx;
+        lastTextIdx = idx;
+      }
+    });
+
+    if (firstTextIdx >= 0) {
+      const anchor = children[firstTextIdx];
+      el.insertBefore(origWrap, anchor);
+      for (let i = firstTextIdx; i <= lastTextIdx; i++) {
+        origWrap.appendChild(children[i]);
+      }
+    } else {
+      while (el.firstChild) origWrap.appendChild(el.firstChild);
+      el.appendChild(origWrap);
+    }
 
     const node: ManagedNode = { id, el, origWrap, transEl, text, kind };
     this.nodesById.set(id, node);
@@ -399,14 +475,11 @@ export class WebPageTranslator {
     const target = e.target as Element | null;
     if (!target || target.closest('#paraline-web-root')) return;
 
-    // 1. Show Original Popover on hover for replace-hover mode OR compact elements in bilingual mode
+    // 1. Show Original Popover on hover in replace-hover mode
     const translatedHost = target.closest<HTMLElement>('[data-paraline-state="done"]');
     if (translatedHost) {
       const node = this.nodeByEl.get(translatedHost);
-      const shouldShowOrig =
-        node &&
-        (this.prefs.displayMode === 'replace-hover' ||
-          (this.prefs.displayMode === 'bilingual' && node.kind === 'compact'));
+      const shouldShowOrig = node && this.prefs.displayMode === 'replace-hover';
       if (shouldShowOrig && this.currentHoverOrigEl !== translatedHost) {
         this.currentHoverOrigEl = translatedHost;
         if (this.hoverShowTimer) clearTimeout(this.hoverShowTimer);
@@ -422,7 +495,7 @@ export class WebPageTranslator {
       return;
     }
 
-    // 2. Hover-to-Translate mode: lazily translate only the hovered paragraph/element
+    // 2. Hover-to-Translate mode
     if (this.prefs.displayMode === 'hover') {
       if (this.hoverTranslateTimer) clearTimeout(this.hoverTranslateTimer);
       this.hoverTranslateTimer = window.setTimeout(() => {
@@ -456,7 +529,12 @@ export class WebPageTranslator {
     if (!node || node.el.dataset.paralineState !== 'pending') return;
     node.el.dataset.paralineState = 'queued';
     if (!node.transEl.isConnected) {
-      node.el.appendChild(node.transEl);
+      // Insert translation immediately after .paraline-orig so trailing icons (↗) stay at the right end!
+      if (node.origWrap.parentElement === node.el) {
+        node.origWrap.insertAdjacentElement('afterend', node.transEl);
+      } else {
+        node.el.appendChild(node.transEl);
+      }
     }
     this.queuedIds.push(id);
     if (!this.flushTimer) {
