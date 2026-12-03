@@ -48,6 +48,7 @@ function ensurePageStyles() {
       margin-top: 0.3em;
       font-size: 0.95em;
       font-weight: 400;
+      font-style: normal;
       line-height: 1.62;
       letter-spacing: 0.01em;
       color: inherit;

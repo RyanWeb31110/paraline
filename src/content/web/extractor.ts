@@ -52,7 +52,6 @@ const ALWAYS_SKIP_TAGS = new Set([
   'IFRAME',
   'IMG',
   'PICTURE',
-  'FIGURE',
 ]);
 
 /**
