@@ -6,12 +6,229 @@ import { resolveSceneProfile } from '@/core/storage';
 import type { AppSettings, TargetLang, UiLang } from '@/core/types';
 
 export type XTheme = 'light' | 'dim' | 'dark';
-type InlineKind = 'tweet' | 'bio';
+type InlineKind = 'tweet' | 'bio' | 'card';
 
 const TWEET_TEXT_SEL = '[data-testid="tweetText"]';
+const TWEET_ARTICLE_SEL = 'article[data-testid="tweet"]';
 const USER_DESC_SEL = '[data-testid="UserDescription"]';
 const USER_CELL_SEL = '[data-testid="UserCell"], [data-testid="HoverCard"]';
+const CARD_WRAPPER_SEL = '[data-testid="card.wrapper"], [data-testid="twitterArticlePreview"], [data-testid="articlePreview"]';
+const CARD_DETAIL_SEL = '[data-testid="card.layoutLarge.detail"], [data-testid="card.layoutSmall.detail"]';
+const CARD_MEDIA_SEL =
+  '[data-testid="article-cover-image"], [data-testid="card.layoutLarge.media"], [data-testid="card.layoutSmall.media"], [data-testid="tweetPhoto"], [data-testid="videoPlayer"]';
+const ARTICLE_READ_SEL = '[data-testid="twitterArticleReadView"], [data-testid="longformRichTextComponent"]';
 const ARTICLE_STYLE_ID = 'paraline-x-article-styles';
+
+export function isNoiseCardLine(line: string): boolean {
+  const s = line.trim();
+  if (s.length < 2) return true;
+  if (/^(?:(?:𝕏|X)\s*)?(?:article|articles|文章|記事|아티클|long-form)$/iu.test(s)) return true;
+  if (/^(?:from\s+)?(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/\S*)?$/i.test(s)) return true;
+  if (/^(?:show more|read more|learn more|open|subscribe|follow|顯示更多|显示更多|查看更多|閱讀更多|阅读更多)$/i.test(s)) {
+    return true;
+  }
+  if (/^[\d.,\s]+(?:[KMB万萬億亿]|views?|likes?|replies?|reposts?|bookmarks?)?$/i.test(s)) return true;
+  return false;
+}
+
+export function extractCardText(el: HTMLElement): string {
+  const rawLines: string[] = [];
+  let current = '';
+
+  const flush = () => {
+    const cleaned = current.replace(/[ \t]+/g, ' ').trim();
+    if (cleaned) rawLines.push(cleaned);
+    current = '';
+  };
+
+  const BLOCK_TAGS = new Set(['DIV', 'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'SECTION', 'ARTICLE', 'HEADER']);
+  const SKIP_TAGS = new Set(['SVG', 'IMG', 'VIDEO', 'AUDIO', 'CANVAS', 'BUTTON', 'TIME', 'SCRIPT', 'STYLE']);
+
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      current += node.nodeValue || '';
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const elem = node as HTMLElement;
+    if (SKIP_TAGS.has(elem.tagName)) return;
+    if (
+      elem.hasAttribute('data-paraline-ignore') ||
+      elem.classList.contains('paraline-trans') ||
+      elem.classList.contains('plx-art-trans') ||
+      elem.classList.contains('plx-card-trans') ||
+      elem.classList.contains('plx-tt-host')
+    ) {
+      return;
+    }
+    if (elem.matches(CARD_MEDIA_SEL)) return;
+    if (elem.tagName === 'BR') {
+      flush();
+      return;
+    }
+    const isBlock = BLOCK_TAGS.has(elem.tagName);
+    if (isBlock) flush();
+    for (const child of elem.childNodes) walk(child);
+    if (isBlock) flush();
+  };
+
+  walk(el);
+  flush();
+
+  const out: string[] = [];
+  for (const line of rawLines) {
+    if (isNoiseCardLine(line)) continue;
+    if (out.length > 0 && out[out.length - 1] === line) continue;
+    out.push(line);
+  }
+  return out.join('\n').trim();
+}
+
+function findTweetScope(el: HTMLElement): HTMLElement | null {
+  const article = el.closest<HTMLElement>(TWEET_ARTICLE_SEL);
+  if (!article) return null;
+  let cur: HTMLElement | null = el.parentElement;
+  while (cur && cur !== article) {
+    const isQuoteBox =
+      (cur.getAttribute('role') === 'link' || cur.getAttribute('tabindex') === '0') &&
+      Boolean(cur.querySelector('[data-testid="User-Name"]'));
+    if (isQuoteBox) return cur;
+    cur = cur.parentElement;
+  }
+  return article;
+}
+
+function hasCardMedia(el: HTMLElement): boolean {
+  return Boolean(el.matches(CARD_MEDIA_SEL) || el.querySelector(`${CARD_MEDIA_SEL}, img, video`));
+}
+
+function findCardTextAnchor(cardContainer: HTMLElement): HTMLElement {
+  const explicitDetail = cardContainer.querySelector<HTMLElement>(CARD_DETAIL_SEL);
+  if (explicitDetail && extractCardText(explicitDetail).length >= 8) {
+    return explicitDetail;
+  }
+
+  // Descend to find the tightest container that holds all card text without wrapping cover media
+  const fullText = extractCardText(cardContainer);
+  if (!fullText) return cardContainer;
+
+  let cur: HTMLElement = cardContainer;
+  for (let depth = 0; depth < 6; depth++) {
+    const children = Array.from(cur.children).filter(
+      (c): c is HTMLElement =>
+        c instanceof HTMLElement &&
+        !c.hasAttribute('data-paraline-ignore') &&
+        !c.classList.contains('plx-card-trans') &&
+        !c.classList.contains('plx-tt-host'),
+    );
+    const matching = children.filter((c) => {
+      const t = extractCardText(c);
+      return t.length >= Math.max(8, Math.floor(fullText.length * 0.85));
+    });
+    if (matching.length === 1) {
+      cur = matching[0];
+      if (!hasCardMedia(cur)) return cur;
+      continue;
+    }
+    // If current container holds both media and a non-media text wrapper, pick the text wrapper
+    const textOnly = children.filter((c) => !hasCardMedia(c) && extractCardText(c).length >= 8);
+    if (textOnly.length === 1 && extractCardText(textOnly[0]).length >= Math.floor(fullText.length * 0.75)) {
+      return textOnly[0];
+    }
+    break;
+  }
+  return cur;
+}
+
+interface DetectedPreviewCard {
+  scope: HTMLElement;
+  container: HTMLElement;
+  textAnchor: HTMLElement;
+  text: string;
+}
+
+function findPreviewCards(targetLang: TargetLang): DetectedPreviewCard[] {
+  const byScope = new Map<HTMLElement, DetectedPreviewCard>();
+
+  const registerCandidate = (container: HTMLElement) => {
+    if (!container.isConnected) return;
+    if (container.closest('[contenteditable="true"]')) return;
+    if (container.closest(ARTICLE_READ_SEL)) return;
+    if (container.closest(TWEET_TEXT_SEL)) return;
+    if (container.closest('[data-testid="User-Name"], [role="group"], [data-testid="socialContext"]')) return;
+    if (container.querySelector('[data-testid="User-Name"], [data-testid="tweetText"], [role="group"]')) return;
+
+    const scope = findTweetScope(container);
+    if (!scope || byScope.has(scope)) return;
+    if (scope.closest(ARTICLE_READ_SEL) || scope.querySelector(ARTICLE_READ_SEL)) return;
+
+    const textAnchor = findCardTextAnchor(container);
+    const text = extractCardText(textAnchor);
+    if (text.length < 12) return;
+    if (!isTranslatableTweet(text, targetLang)) return;
+
+    byScope.set(scope, { scope, container, textAnchor, text });
+  };
+
+  document.querySelectorAll<HTMLElement>(TWEET_ARTICLE_SEL).forEach((article) => {
+    if (article.closest(ARTICLE_READ_SEL) || article.querySelector(ARTICLE_READ_SEL)) return;
+
+    // 1. Explicit card / article preview testids
+    article.querySelectorAll<HTMLElement>(CARD_WRAPPER_SEL).forEach((el) => registerCandidate(el));
+
+    // 2. X Article cover image or /article/ link cards (walk up to card wrapper inside scope)
+    article.querySelectorAll<HTMLElement>('[data-testid="article-cover-image"], a[href*="/article/"]').forEach((marker) => {
+      const scope = findTweetScope(marker);
+      if (!scope || byScope.has(scope)) return;
+      let cur: HTMLElement | null = marker;
+      for (let step = 0; step < 5 && cur && cur !== scope; step++) {
+        if (cur.querySelector('[data-testid="User-Name"], [data-testid="tweetText"], [role="group"]')) break;
+        const txt = extractCardText(cur);
+        if (txt.length >= 16) {
+          registerCandidate(cur);
+          if (byScope.has(scope)) break;
+        }
+        cur = cur.parentElement;
+      }
+    });
+
+    // 3. Structural fallback: clickable preview card containers (e.g. X Articles rendered via div[role="link"] without card.wrapper)
+    article.querySelectorAll<HTMLElement>('div[role="link"], a[role="link"]').forEach((box) => {
+      if (box.closest(TWEET_TEXT_SEL) || box.closest('[data-testid="User-Name"], [role="group"], [data-testid="socialContext"]')) {
+        return;
+      }
+      if (box.querySelector('[data-testid="User-Name"], [data-testid="tweetText"], [role="group"]')) return;
+      const scope = findTweetScope(box);
+      if (!scope || byScope.has(scope)) return;
+      const raw = (box.innerText || '').trim();
+      const hasArticleBadge = /(?:𝕏|X)\s*(?:文章|Article|記事|아티클)/i.test(raw);
+      const hasCover = Boolean(box.querySelector('img'));
+      if (!hasArticleBadge && !hasCover) return;
+      registerCandidate(box);
+    });
+
+    // 4. Fallback via X Article cover badge text ("𝕏 文章" / "Article") in case wrapper lacks role="link"
+    article.querySelectorAll<HTMLElement>('span, div').forEach((node) => {
+      if (node.children.length > 2) return;
+      const txt = (node.textContent || '').trim();
+      if (!/^(?:(?:𝕏|X)\s*)?(?:文章|Article|記事|아티클)$/iu.test(txt)) return;
+      if (node.closest(TWEET_TEXT_SEL) || node.closest('[data-testid="User-Name"], [role="group"]')) return;
+      const scope = findTweetScope(node);
+      if (!scope || byScope.has(scope)) return;
+      let cur: HTMLElement | null = node.parentElement;
+      for (let step = 0; step < 6 && cur && cur !== scope; step++) {
+        if (cur.querySelector('[data-testid="User-Name"], [data-testid="tweetText"], [role="group"]')) break;
+        if (extractCardText(cur).length >= 16) {
+          registerCandidate(cur);
+          if (byScope.has(scope)) break;
+        }
+        cur = cur.parentElement;
+      }
+    });
+  });
+
+  return [...byScope.values()];
+}
 
 export function extractTweetText(el: HTMLElement): string {
   const parts: string[] = [];
@@ -160,11 +377,48 @@ function ensureArticlePageStyles() {
       font-size: 0.92em;
       font-weight: 700;
     }
-    .plx-art-trans.loading::after {
+    .plx-art-trans.loading::after,
+    .plx-card-trans.loading::after {
       content: " ▍";
       color: #6366f1;
       opacity: 0.6;
       animation: plx-art-blink 0.85s infinite;
+    }
+    .plx-card-trans {
+      display: block;
+      margin: 8px 12px 10px;
+      padding: 8px 12px;
+      border-left: 2.5px solid #6366f1;
+      border-radius: 0 9px 9px 0;
+      background: rgba(99, 102, 241, 0.065);
+      font-size: 14px;
+      font-weight: 400;
+      font-style: normal;
+      line-height: 1.56;
+      color: #0f1419;
+      white-space: pre-wrap;
+      word-break: break-word;
+      user-select: text;
+      -webkit-user-select: text;
+      cursor: text;
+    }
+    .plx-card-trans::first-line {
+      font-weight: 600;
+    }
+    .plx-card-trans[data-theme="dim"] {
+      color: #f7f9f9;
+      background: rgba(129, 140, 248, 0.10);
+      border-left-color: #818cf8;
+    }
+    .plx-card-trans[data-theme="dark"] {
+      color: #e7e9ea;
+      background: rgba(129, 140, 248, 0.11);
+      border-left-color: #818cf8;
+    }
+    .plx-card-trans.solo {
+      background: transparent;
+      border-left-color: rgba(99, 102, 241, 0.45);
+      padding: 4px 0 4px 10px;
     }
     @keyframes plx-art-blink {
       0%, 100% { opacity: 0.18; }
@@ -190,10 +444,21 @@ function ParalineMiniIcon({ size = 12 }: { size?: number }) {
 }
 
 // ---------------- 1. Inline Tweet & Bio Card ----------------
+interface LinkedCardState {
+  id: number;
+  container: HTMLElement;
+  textAnchor: HTMLElement;
+  sourceText: string;
+  translated: string;
+  loading: boolean;
+  transEl: HTMLElement | null;
+}
+
 interface TweetWidgetState {
   id: number;
   kind: InlineKind;
   el: HTMLElement;
+  scope: HTMLElement | null;
   host: HTMLElement;
   mount: HTMLElement;
   sourceText: string;
@@ -207,6 +472,7 @@ interface TweetWidgetState {
   error: string;
   copied: boolean;
   reqId: number;
+  linkedCard: LinkedCardState | null;
 }
 
 interface TweetCardProps {
@@ -257,7 +523,9 @@ function TweetTranslateCard({
       ? t('xTweetExpandBtn')
       : kind === 'bio'
         ? t('xBioTranslateBtn')
-        : t('xTweetTranslateBtn');
+        : kind === 'card'
+          ? t('xCardTranslateBtn')
+          : t('xTweetTranslateBtn');
     return (
       <div
         class={`plx-tt-wrap ${kind === 'bio' ? 'is-bio' : ''}`}
@@ -878,6 +1146,7 @@ export class XTweetTranslator {
   private reqSeq = 1;
   private nextId = 1;
   private stateByEl = new WeakMap<HTMLElement, TweetWidgetState>();
+  private tweetWidgetByScope = new WeakMap<HTMLElement, TweetWidgetState>();
   private states = new Set<TweetWidgetState>();
   private activeReqs = new Map<number, TweetWidgetState>();
   private articleByContainer = new WeakMap<HTMLElement, ArticleState>();
@@ -958,9 +1227,11 @@ export class XTweetTranslator {
 
   private teardownAll() {
     for (const st of this.states) {
+      this.cleanupLinkedCard(st);
       if (st.hideOrig) st.el.style.display = '';
       st.host.remove();
       this.stateByEl.delete(st.el);
+      if (st.scope) this.tweetWidgetByScope.delete(st.scope);
     }
     this.states.clear();
     this.activeReqs.clear();
@@ -994,26 +1265,45 @@ export class XTweetTranslator {
     port.onMessage.addListener((msg) => {
       const reqId = Number(msg.req || 0);
 
-      // 1. Check inline tweet / bio widget requests
+      // 1. Check inline tweet / bio / card widget requests (including linked preview card!)
       const st = this.activeReqs.get(reqId);
       if (st && st.reqId === reqId) {
+        const msgId = Number(msg.id || 0);
+        const card = st.linkedCard;
         if (msg.type === 'partial') {
-          st.translated = String(msg.text || '');
-          this.renderState(st);
+          if (card && msgId === card.id) {
+            card.translated = String(msg.text || '');
+            this.syncLinkedCardDom(st);
+          } else {
+            st.translated = String(msg.text || '');
+            this.renderState(st);
+          }
           return;
         }
         if (msg.type === 'item') {
-          st.translated = String(msg.text || '');
           if (msg.engine) st.engine = String(msg.engine);
-          st.cached = Boolean(msg.cached);
-          st.loading = false;
-          st.error = '';
-          this.renderState(st);
+          if (card && msgId === card.id) {
+            card.translated = String(msg.text || '');
+            card.loading = false;
+            this.syncLinkedCardDom(st);
+          } else {
+            st.translated = String(msg.text || '');
+            st.cached = Boolean(msg.cached);
+            st.error = '';
+            if (!card || !card.loading) {
+              st.loading = false;
+            }
+            this.renderState(st);
+          }
           return;
         }
         if (msg.type === 'done') {
           if (msg.engine && !st.engine) st.engine = String(msg.engine);
           st.loading = false;
+          if (card) {
+            card.loading = false;
+            this.syncLinkedCardDom(st);
+          }
           if (msg.error && !st.translated) st.error = String(msg.error);
           this.activeReqs.delete(reqId);
           st.reqId = 0;
@@ -1074,9 +1364,13 @@ export class XTweetTranslator {
       const errMsg = /invalidated/i.test(lastErr) ? t('toastContextInvalidated') : t('toastDisconnected');
 
       for (const st of this.activeReqs.values()) {
-        if (st.loading) {
+        if (st.loading || st.linkedCard?.loading) {
           st.loading = false;
           st.reqId = 0;
+          if (st.linkedCard) {
+            st.linkedCard.loading = false;
+            this.syncLinkedCardDom(st);
+          }
           if (!st.translated) st.error = errMsg;
           this.renderState(st);
         }
@@ -1106,7 +1400,63 @@ export class XTweetTranslator {
     return port;
   }
 
-  // ---------------- Inline Tweet / Bio Logic ----------------
+  // ---------------- Inline Tweet / Bio / Linked Preview Card Logic ----------------
+  private cleanupLinkedCard(st: TweetWidgetState) {
+    const card = st.linkedCard;
+    if (!card) return;
+    if (card.textAnchor.style.display === 'none') {
+      card.textAnchor.style.display = '';
+    }
+    card.transEl?.remove();
+    card.transEl = null;
+    st.linkedCard = null;
+  }
+
+  private syncLinkedCardDom(st: TweetWidgetState) {
+    const card = st.linkedCard;
+    if (!card) return;
+    if (!card.container.isConnected || !card.textAnchor.isConnected) {
+      this.cleanupLinkedCard(st);
+      return;
+    }
+
+    const fullPageActive = Boolean(card.textAnchor.dataset.paralineState || st.el.dataset.paralineState);
+    const shouldShow = !fullPageActive && st.expanded && (card.loading || Boolean(card.translated.trim()));
+
+    if (!shouldShow) {
+      if (card.textAnchor.style.display === 'none') card.textAnchor.style.display = '';
+      if (card.transEl) card.transEl.style.display = 'none';
+      return;
+    }
+
+    ensureArticlePageStyles();
+    if (!card.transEl) {
+      const el = document.createElement('div');
+      el.className = 'plx-card-trans';
+      el.setAttribute('data-paraline-ignore', '1');
+      // Prevent clicking/highlighting translation text from opening X's article link
+      el.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      el.addEventListener('mousedown', (e) => e.stopPropagation());
+      el.addEventListener('pointerdown', (e) => e.stopPropagation());
+      card.transEl = el;
+    }
+
+    if (!card.transEl.isConnected) {
+      card.textAnchor.insertAdjacentElement('afterend', card.transEl);
+    }
+    card.transEl.style.display = '';
+    card.transEl.dataset.theme = this.getTheme();
+    card.transEl.classList.toggle('loading', card.loading);
+    const hideCardOrig =
+      st.hideOrig && Boolean(card.translated.trim()) && card.textAnchor !== card.container;
+    card.transEl.classList.toggle('solo', hideCardOrig);
+    card.textAnchor.style.display = hideCardOrig ? 'none' : '';
+    card.transEl.textContent = card.translated;
+  }
+
   private cancelStateReq(st: TweetWidgetState) {
     if (!st.reqId) return;
     const oldId = st.reqId;
@@ -1119,9 +1469,21 @@ export class XTweetTranslator {
 
   private requestTranslate(st: TweetWidgetState, skipCache: boolean) {
     this.cancelStateReq(st);
-    const freshText = extractTweetText(st.el);
+    const freshText = st.kind === 'card' ? extractCardText(st.el) : extractTweetText(st.el);
     if (freshText) st.sourceText = freshText;
     if (!st.sourceText) return;
+
+    const items: Array<{ id: number; text: string }> = [{ id: st.id, text: st.sourceText }];
+    const card = st.linkedCard;
+    if (card && card.container.isConnected && card.textAnchor.isConnected) {
+      const freshCard = extractCardText(card.textAnchor);
+      if (freshCard) card.sourceText = freshCard;
+      if (card.sourceText && isTranslatableTweet(card.sourceText, this.settings.targetLang)) {
+        card.loading = true;
+        if (skipCache) card.translated = '';
+        items.push({ id: card.id, text: card.sourceText });
+      }
+    }
 
     st.expanded = true;
     st.userCollapsed = false;
@@ -1136,6 +1498,7 @@ export class XTweetTranslator {
     st.reqId = req;
     this.activeReqs.set(req, st);
     this.renderState(st);
+    this.syncLinkedCardDom(st);
 
     try {
       this.getPort().postMessage({
@@ -1144,17 +1507,54 @@ export class XTweetTranslator {
         domain: 'web',
         targetLang: this.settings.targetLang,
         skipCache,
-        items: [{ id: st.id, text: st.sourceText }],
+        items,
       });
     } catch (err) {
       this.port = null;
       this.activeReqs.delete(req);
       st.reqId = 0;
       st.loading = false;
+      if (card) {
+        card.loading = false;
+        this.syncLinkedCardDom(st);
+      }
       const msg = String((err as Error)?.message || err || '');
       const t = createTranslator(this.settings.uiLang);
       st.error = /invalidated/i.test(msg) ? t('toastContextInvalidated') : msg || t('toastDisconnected');
       this.renderState(st);
+    }
+  }
+
+  private requestLinkedCardOnly(st: TweetWidgetState, skipCache: boolean) {
+    const card = st.linkedCard;
+    if (!card || !card.container.isConnected || !card.textAnchor.isConnected) return;
+    if (st.reqId) return;
+    const freshCard = extractCardText(card.textAnchor);
+    if (freshCard) card.sourceText = freshCard;
+    if (!card.sourceText || !isTranslatableTweet(card.sourceText, this.settings.targetLang)) return;
+
+    card.loading = true;
+    if (skipCache) card.translated = '';
+    const req = this.reqSeq++;
+    st.reqId = req;
+    this.activeReqs.set(req, st);
+    this.syncLinkedCardDom(st);
+
+    try {
+      this.getPort().postMessage({
+        type: 'batch',
+        req,
+        domain: 'web',
+        targetLang: this.settings.targetLang,
+        skipCache,
+        items: [{ id: card.id, text: card.sourceText }],
+      });
+    } catch {
+      this.port = null;
+      this.activeReqs.delete(req);
+      st.reqId = 0;
+      card.loading = false;
+      this.syncLinkedCardDom(st);
     }
   }
 
@@ -1178,6 +1578,10 @@ export class XTweetTranslator {
           if (st.translated.trim()) {
             st.expanded = true;
             this.renderState(st);
+            this.syncLinkedCardDom(st);
+            if (st.linkedCard && !st.linkedCard.translated.trim() && !st.linkedCard.loading) {
+              this.requestLinkedCardOnly(st, false);
+            }
           } else {
             this.requestTranslate(st, false);
           }
@@ -1186,11 +1590,14 @@ export class XTweetTranslator {
           st.hideOrig = !st.hideOrig;
           st.el.style.display = st.hideOrig ? 'none' : '';
           this.renderState(st);
+          this.syncLinkedCardDom(st);
         }}
         onCopy={() => {
           if (!st.translated) return;
+          const cardTrans = st.linkedCard?.translated.trim();
+          const fullCopy = cardTrans ? `${st.translated}\n\n${cardTrans}` : st.translated;
           navigator.clipboard
-            .writeText(st.translated)
+            .writeText(fullCopy)
             .then(() => {
               st.copied = true;
               this.renderState(st);
@@ -1209,15 +1616,29 @@ export class XTweetTranslator {
           st.loading = false;
           st.expanded = false;
           st.userCollapsed = true;
+          if (st.linkedCard) st.linkedCard.loading = false;
           if (st.hideOrig) {
             st.hideOrig = false;
             st.el.style.display = '';
           }
           this.renderState(st);
+          this.syncLinkedCardDom(st);
         }}
       />,
       st.mount,
     );
+  }
+
+  private removeInlineWidget(st: TweetWidgetState) {
+    this.cancelStateReq(st);
+    this.cleanupLinkedCard(st);
+    if (st.hideOrig) st.el.style.display = '';
+    st.host.remove();
+    this.states.delete(st);
+    this.stateByEl.delete(st.el);
+    if (st.scope && this.tweetWidgetByScope.get(st.scope) === st) {
+      this.tweetWidgetByScope.delete(st.scope);
+    }
   }
 
   private attachInlineWidget(el: HTMLElement, kind: InlineKind, targetLang: TargetLang) {
@@ -1231,18 +1652,31 @@ export class XTweetTranslator {
           el.style.display = '';
         }
         existing.host.style.display = 'none';
+        this.syncLinkedCardDom(existing);
       }
       return;
     } else if (existing && existing.host.style.display === 'none') {
       existing.host.style.display = '';
+      this.syncLinkedCardDom(existing);
     }
 
-    const text = extractTweetText(el);
-    const ok = isTranslatableTweet(text, targetLang);
+    const text = kind === 'card' ? extractCardText(el) : extractTweetText(el);
+    const ok = isTranslatableTweet(text, targetLang) && (kind !== 'card' || text.length >= 12);
 
     if (existing) {
+      if (kind === 'tweet') {
+        const nextScope = findTweetScope(el);
+        if (nextScope !== existing.scope) {
+          if (existing.scope && this.tweetWidgetByScope.get(existing.scope) === existing) {
+            this.tweetWidgetByScope.delete(existing.scope);
+          }
+          existing.scope = nextScope;
+          if (nextScope) this.tweetWidgetByScope.set(nextScope, existing);
+        }
+      }
       if (existing.sourceText !== text) {
         this.cancelStateReq(existing);
+        this.cleanupLinkedCard(existing);
         if (existing.hideOrig) {
           existing.hideOrig = false;
           el.style.display = '';
@@ -1256,9 +1690,7 @@ export class XTweetTranslator {
         existing.expanded = false;
         existing.userCollapsed = false;
         if (!ok) {
-          existing.host.remove();
-          this.states.delete(existing);
-          this.stateByEl.delete(el);
+          this.removeInlineWidget(existing);
           return;
         }
         if (!existing.host.isConnected) {
@@ -1275,7 +1707,10 @@ export class XTweetTranslator {
     const host = document.createElement('div');
     host.className = 'plx-tt-host';
     host.setAttribute('data-paraline-ignore', '1');
-    host.addEventListener('click', (e) => e.stopPropagation());
+    host.addEventListener('click', (e) => {
+      if (kind === 'card') e.preventDefault();
+      e.stopPropagation();
+    });
     host.addEventListener('mousedown', (e) => e.stopPropagation());
     host.addEventListener('pointerdown', (e) => e.stopPropagation());
 
@@ -1287,10 +1722,12 @@ export class XTweetTranslator {
 
     el.insertAdjacentElement('afterend', host);
 
+    const scope = kind === 'tweet' ? findTweetScope(el) : null;
     const st: TweetWidgetState = {
       id: this.nextId++,
       kind,
       el,
+      scope,
       host,
       mount,
       sourceText: text,
@@ -1304,8 +1741,10 @@ export class XTweetTranslator {
       error: '',
       copied: false,
       reqId: 0,
+      linkedCard: null,
     };
     this.stateByEl.set(el, st);
+    if (scope) this.tweetWidgetByScope.set(scope, st);
     this.states.add(st);
     this.renderState(st);
     this.queueCacheAutoExpand(st);
@@ -1332,13 +1771,21 @@ export class XTweetTranslator {
     this.pendingCacheLookup.clear();
     if (batch.length === 0) return;
 
+    const lookupItems: Array<{ id: number; text: string }> = [];
+    for (const st of batch) {
+      lookupItems.push({ id: st.id, text: st.sourceText });
+      if (st.linkedCard && st.linkedCard.container.isConnected && st.linkedCard.sourceText) {
+        lookupItems.push({ id: st.linkedCard.id, text: st.linkedCard.sourceText });
+      }
+    }
+
     const expectedScope = this.activeModelScope(this.settings);
     try {
       const res = (await chrome.runtime.sendMessage({
         type: 'lookupCache',
         domain: 'web',
         targetLang: this.settings.targetLang,
-        items: batch.map((st) => ({ id: st.id, text: st.sourceText })),
+        items: lookupItems,
       })) as { ok?: boolean; engine?: string; hits?: Record<string, string> } | undefined;
 
       if (!res?.ok || !res.hits || expectedScope !== this.activeModelScope(this.settings)) return;
@@ -1350,10 +1797,97 @@ export class XTweetTranslator {
           st.engine = res.engine || '';
           st.cached = true;
           st.expanded = true;
+          if (st.linkedCard) {
+            const cardHit = res.hits[String(st.linkedCard.id)];
+            if (cardHit) {
+              st.linkedCard.translated = cardHit;
+            }
+          }
           this.renderState(st);
+          this.syncLinkedCardDom(st);
         }
       }
     } catch {}
+  }
+
+  private async probeLinkedCardCacheOrTranslate(st: TweetWidgetState) {
+    const card = st.linkedCard;
+    if (!card || !card.container.isConnected || !st.expanded || card.translated.trim() || card.loading) return;
+    if (this.settings.cacheEnabled) {
+      const expectedScope = this.activeModelScope(this.settings);
+      try {
+        const res = (await chrome.runtime.sendMessage({
+          type: 'lookupCache',
+          domain: 'web',
+          targetLang: this.settings.targetLang,
+          items: [{ id: card.id, text: card.sourceText }],
+        })) as { ok?: boolean; hits?: Record<string, string> } | undefined;
+        if (
+          res?.ok &&
+          res.hits?.[String(card.id)] &&
+          expectedScope === this.activeModelScope(this.settings) &&
+          st.linkedCard === card &&
+          st.expanded
+        ) {
+          card.translated = res.hits[String(card.id)];
+          this.syncLinkedCardDom(st);
+          return;
+        }
+      } catch {}
+    }
+    if (st.linkedCard === card && st.expanded && !card.translated.trim() && !card.loading) {
+      this.requestLinkedCardOnly(st, false);
+    }
+  }
+
+  private scanPreviewCards(targetLang: TargetLang) {
+    const detected = findPreviewCards(targetLang);
+    const activeParentWithCard = new Set<TweetWidgetState>();
+
+    for (const item of detected) {
+      const parent = this.tweetWidgetByScope.get(item.scope);
+      if (parent && parent.el.isConnected && parent.host.isConnected) {
+        activeParentWithCard.add(parent);
+
+        // If a standalone card widget previously attached before parent tweet text appeared, remove it cleanly
+        const strayStandalone = this.stateByEl.get(item.textAnchor);
+        if (strayStandalone && strayStandalone.kind === 'card') {
+          this.removeInlineWidget(strayStandalone);
+        }
+
+        const existing = parent.linkedCard;
+        if (existing && existing.textAnchor === item.textAnchor && existing.sourceText === item.text) {
+          this.syncLinkedCardDom(parent);
+          continue;
+        }
+
+        this.cleanupLinkedCard(parent);
+        parent.linkedCard = {
+          id: this.nextId++,
+          container: item.container,
+          textAnchor: item.textAnchor,
+          sourceText: item.text,
+          translated: '',
+          loading: false,
+          transEl: null,
+        };
+
+        // If parent is already expanded & translated (e.g. card mounted lazily), restore from cache or translate it!
+        if (parent.expanded && !parent.loading && parent.translated.trim()) {
+          void this.probeLinkedCardCacheOrTranslate(parent);
+        }
+      } else {
+        // Standalone X Article / rich preview card (no translatable lead-in tweetText in this scope)
+        this.attachInlineWidget(item.textAnchor, 'card', targetLang);
+      }
+    }
+
+    // Clean up detached or stale linked cards on parent tweet widgets
+    for (const st of this.states) {
+      if (st.linkedCard && (!activeParentWithCard.has(st) || !st.linkedCard.container.isConnected)) {
+        this.cleanupLinkedCard(st);
+      }
+    }
   }
 
   private async probeArticleCacheAutoExpand(
@@ -1893,13 +2427,10 @@ export class XTweetTranslator {
   scan() {
     if (!this.settings.xComposer.tweetTranslateButton) return;
 
-    // Garbage-collect detached tweet / bio widgets
-    for (const st of this.states) {
+    // Garbage-collect detached tweet / bio / card widgets
+    for (const st of [...this.states]) {
       if (!st.el.isConnected) {
-        this.cancelStateReq(st);
-        st.host.remove();
-        this.states.delete(st);
-        this.stateByEl.delete(st.el);
+        this.removeInlineWidget(st);
       }
     }
 
@@ -1910,12 +2441,15 @@ export class XTweetTranslator {
       this.attachInlineWidget(el, 'tweet', targetLang);
     });
 
-    // 2. Profile Bios, Sidebar "Relevant People" UserCells & HoverCards
+    // 2. X Article / Rich Link Preview Cards (linked to parent tweet, or standalone if no lead-in text)
+    this.scanPreviewCards(targetLang);
+
+    // 3. Profile Bios, Sidebar "Relevant People" UserCells & HoverCards
     findBioElements().forEach((el) => {
       this.attachInlineWidget(el, 'bio', targetLang);
     });
 
-    // 3. X Articles (Long-form posts)
+    // 4. Full X Articles (Long-form posts)
     this.scanArticles(targetLang);
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "paraline",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "description": "Paraline — Open-source, own-API-key AI bilingual translator & 5-style multilingual writer for Web, X, YouTube & PDF.",

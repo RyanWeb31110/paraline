@@ -164,6 +164,18 @@ function ensurePageStyles() {
       border-radius: 4px;
     }
 
+    /* Release CSS line-clamp / -webkit-box clipping on translated elements (e.g. Tailwind line-clamp-2/3 blog cards)
+       so bilingual translations are never silently clipped off the bottom */
+    [data-paraline-clamped="1"][data-paraline-state="queued"],
+    [data-paraline-clamped="1"][data-paraline-state="done"] {
+      display: block !important;
+      -webkit-line-clamp: unset !important;
+      line-clamp: unset !important;
+      -webkit-box-orient: initial !important;
+      overflow: visible !important;
+      max-height: none !important;
+    }
+
     /* Streaming cursor */
     .paraline-trans.paraline-loading::after {
       content: " ▍";
@@ -371,6 +383,7 @@ export class WebPageTranslator {
       delete node.el.dataset.paralineState;
       delete node.el.dataset.paralineId;
       delete node.el.dataset.paralineKind;
+      delete node.el.dataset.paralineClamped;
       this.nodeByEl.delete(node.el);
     }
     this.nodesById.clear();
@@ -431,6 +444,19 @@ export class WebPageTranslator {
     el.dataset.paralineState = 'pending';
     el.dataset.paralineId = String(id);
     el.dataset.paralineKind = kind;
+    try {
+      const cs = getComputedStyle(el);
+      const wlc = cs.getPropertyValue('-webkit-line-clamp').trim();
+      const lc = cs.getPropertyValue('line-clamp').trim();
+      if (
+        (wlc && wlc !== 'none' && wlc !== '0') ||
+        (lc && lc !== 'none' && lc !== '0') ||
+        cs.display === '-webkit-box' ||
+        cs.display === '-webkit-inline-box'
+      ) {
+        el.dataset.paralineClamped = '1';
+      }
+    } catch {}
 
     const origWrap = document.createElement('span');
     origWrap.className = 'paraline-orig';
@@ -567,6 +593,7 @@ export class WebPageTranslator {
         delete node.el.dataset.paralineState;
         delete node.el.dataset.paralineId;
         delete node.el.dataset.paralineKind;
+        delete node.el.dataset.paralineClamped;
         this.nodeByEl.delete(node.el);
         this.nodesById.delete(id);
       }

@@ -11,43 +11,43 @@
 - **短名称**：`Paraline`
 - **一句话简介（<=132 字符）**：
   > 自有 API Key 的 AI 双语阅读与 5 选写作助手：支持网页、X、视频字幕与 PDF，零订阅费。
-- **详细描述**：
+- **详细描述**（已去除品牌/语种堆砌，完全符合 Chrome Web Store Yellow Argon 规范）：
 ```text
-市面上的翻译插件大多只管「读」、不管「写」，还要按月买会员。Paraline 是一款开源、自有 API Key 直连的全球 AI 双语读写扩展——零订阅费、零开发者服务器，支持 20+ 种主流语言的高品质阅读与母语级写作。
+市面上的翻译插件大多只管「读」、不管「写」，还要按月买会员。Paraline 是一款开源、自有 API Key 直连的 AI 双语读写扩展——零订阅费、零开发者服务器，支持 20 多种主流语言的高品质双语阅读与母语级写作。
 
 一、网页智能双语阅读（⌥T / Alt+T）
 - 4 种显示模式：双层对照 / 纯译文覆盖 / 覆盖+悬停看原文 / 悬停即译（极省 Token）
 - 4 种克制排版样式：极简无框 / 左竖线引导 / 弱化原文 / 极细虚线，拒绝厚重色块
-- 3 档翻译范围：智能全页（正文 + 导航 + 目录 + 页脚）/ 仅正文 / 强制全页，保留按钮图标与原文结构
+- 3 档翻译范围：智能全页（正文 + 导航 + 目录 + 页脚）/ 仅正文 / 强制全页，保留按钮图标与原有布局
 - 按站点记忆偏好：自动记住每个网站的模式、样式与范围
 - 自由拖动磁吸悬浮球：可拖到任意位置，贴近左右边缘自动半隐藏收起，不遮挡内容
-- 智能滚屏省 Token：非对称预加载下一屏，快速滑过中间段落不发请求、不白烧 Token
-- 支持划词快译与自定义 Mac / Windows 快捷键
+- 智能滚屏省 Token：非对称预加载下一屏，快速滑过中间段落不发请求、不浪费额度
+- 支持划词快译与自定义快捷键
 
-二、X (Twitter) 深度读写一体
-- 单条推文 & 简介一键翻译：仅在外语推文、个人简介与右侧相关人士下方显示轻量按钮；展开流式译文卡，自带「只看译文 / 显示原文」、复制、重译、收起，自动适配浅色 / 暗蓝 / 纯黑 3 套主题
-- X 长文（Articles）逐段渐进翻译：顶部毛玻璃吸顶进度栏（显示已译段数），支持随滚按需续翻、随时暂停/继续、只看译文与还原原文
-- 已缓存内容重访自动秒展开：刷新或重访看过的推文/长文，0 Token 瞬间展开
-- 推文 5 选母语写作：工具栏一键唤起 + Draft.js 无损回填 + 加权 280 字统计 + 同语种回复自动跟随
+二、社交平台深度读写一体
+- 单条帖子、文章预览卡片与简介一键翻译：仅在外语内容下方显示轻量按钮；展开流式译文卡，自带「只看译文 / 显示原文」、复制、重译、收起，自动适配浅色 / 暗蓝 / 纯黑主题
+- 长文逐段渐进翻译：顶部毛玻璃吸顶进度栏（显示已译段数），支持随滚按需续翻、随时暂停/继续、只看译文与还原原文
+- 已缓存内容重访自动秒展开：刷新或重访看过的帖子/长文，0 Token 瞬间展开
+- 帖子 5 选母语写作：编辑器一键唤起、无损回填、字数统计与同语种回复跟随
 
 三、全网全语种「5 选母语写作」（⌥E / Alt+E）
-- 支持任意源语言 → 20 种全球主流语言（英、简中、繁中、日、韩、西、法、德、葡、俄、意、阿、印地、泰、越、印尼、土耳其、波兰、荷兰、乌克兰），面板内一键切换输出语种
-- 并行流式生成 5 种母语表达风格供对比挑选，支持一句话微调重译、一键填入输入框
-- 5 大场景预设全部可自定义 Prompt：X 推文 / GitHub 工程协作 / Reddit & HN & Product Hunt 社区 / Gmail & Outlook & LinkedIn 商务 / 全网通用写作
-- 白名单精准防打扰：自动气泡默认仅在白名单网站的多行正文编辑框出现，彻底屏蔽搜索框，并支持悬停点 × 一键静默当前网站（白名单外仍可随时按 ⌥E / Alt+E 手动唤起）
+- 支持任意源语言与 20 多种全球主流语言互写，面板内一键切换目标语种
+- 并行流式生成 5 种不同语气与母语表达风格供对比挑选，支持一句话微调重译并一键填入输入框
+- 内置 5 大可自定义写作场景预设，覆盖社交媒体发帖、开源工程协作、技术社区讨论、商务邮件沟通与全网通用写作
+- 白名单精准防打扰：自动气泡默认仅在白名单站点的多行正文编辑框出现，屏蔽搜索框，并支持悬停一键静默当前网站（任意页面仍可随时按快捷键手动唤起）
 
 四、视频双语字幕 & 内置 PDF 双语阅读器
-- 视频双语字幕：支持 YouTube 与 Bilibili 字幕轨实时双语叠层，按进度预取不一次全翻，兼容全屏
-- 内置 PDF.js 双语阅读器：拖入本地 PDF 或加载在线链接（如 arXiv 论文），支持双栏论文分栏顺序、过滤旋转水印、小批次极速流式翻译、翻页自动秒恢复缓存、一键导出 Markdown
+- 视频双语字幕：支持主流视频网站字幕轨实时双语叠层，按播放进度按需预取，兼容全屏观看
+- 内置双语 PDF 阅读器：拖入本地 PDF 或加载在线论文链接，支持双栏论文分栏顺序、过滤旋转水印、小批次极速流式翻译、翻页自动恢复缓存与一键导出 Markdown
 
-五、自有 API Key 原生协议 & 零浪费本地缓存
-- 原生支持 Gemini（原生 REST/SSE）、Anthropic Claude、OpenAI、DeepSeek、OpenRouter、自定义中转与本机 Ollama
-- 自动检测接口协议与可用模型列表（0 Token 探测）+ 可搜索下拉/手输模型 ID
-- 分场景模型路由：网页/字幕用高速低价模型，5 选写作单独指定旗舰模型；未填 Key 时可选免费 Google 翻译兜底
-- 严格按「渠道 + 模型」隔离的 64 位本地 IndexedDB LRU 缓存（上限 10,000 条），带省字统计与 JSON 导出/导入备份
-- 界面支持简体中文、繁體中文、English、日本語、한국어 5 种语言，100% 本地隐私（API Key 仅存在当前浏览器）
+五、自有 API Key 直连 & 本地缓存隐私保护
+- 兼容主流大模型原生接口、自定义中转接口以及本机部署的本地模型服务
+- 自动探测接口协议与可用模型列表（0 Token 检测），支持搜索选择或手动输入模型 ID
+- 分场景模型路由：日常网页与字幕可选用高速经济模型，5 选写作可单独指定旗舰模型；未填写 Key 时也提供免费翻译兜底
+- 严格按「渠道 + 模型」隔离的本地 IndexedDB LRU 缓存（上限 10,000 条），提供省字统计与 JSON 导出/导入备份
+- 内置 5 种界面语言，100% 本地隐私优先，API Key 仅保存在当前浏览器本地
 
-免责声明：本插件为独立开源项目，与 X Corp.、GitHub、Reddit、Google、Anthropic、OpenAI 等第三方平台无隶属关系。
+声明：Paraline 为独立开源项目，与任何第三方网站或 AI 模型服务商均无隶属关系。
 ```
 
 ---
@@ -57,7 +57,7 @@
 - **Short Name**: `Paraline`
 - **Summary (<=132 chars)**:
   > Own-key AI bilingual translator & 5-style writer for Web, X, YouTube & PDF. Zero subscription.
-- **Description**:
+- **Description** (Yellow-Argon compliant, no brand/keyword lists):
 ```text
 Most translation extensions only help you read—and lock AI models behind monthly subscriptions. Paraline is an open-source, own-API-key Read & Write AI assistant supporting 20+ global languages with zero subscriptions and zero backend servers.
 
@@ -67,30 +67,30 @@ Most translation extensions only help you read—and lock AI models behind month
 - 3 Scopes: Smart Full Page (Article + Nav + TOC + Footer), Main Content Only, and Force All — preserves button icons and clean layouts
 - Per-site preference memory & freely draggable magnetic floating orb that auto-tucks at left/right screen edges
 - Smart scroll-settle 1-screen preload: skips rapidly scrolled-past sections so you never waste tokens
-- Selection quick-translate bubble & customizable Mac/Windows keyboard shortcuts
+- Selection quick-translate bubble & customizable keyboard shortcuts
 
-2. Deep X (Twitter) Read & Write Experience
-- One-Click Post & Bio Translation: Subtle button under foreign-language posts, profile bios, and sidebar user cards; streams a clean Light/Dim/Dark-adaptive card with Hide Original toggle, Copy, Retry, and Collapse
-- X Articles Progressive Translation: Frosted-glass sticky progress bar with scroll-on-demand translation, Pause/Resume, Hide Original toggle, and one-click Restore
+2. Social Feed & Long-Form Read-and-Write
+- One-Click Post, Card & Bio Translation: Subtle button under foreign-language posts, embedded article preview cards, and user bios; streams a Light/Dim/Dark-adaptive card with Hide Original toggle, Copy, Retry, and Collapse
+- Progressive Long-Form Article Translation: Frosted-glass sticky progress bar with scroll-on-demand translation, Pause/Resume, Hide Original toggle, and one-click Restore
 - Instant Auto-Restore: Previously translated posts & articles auto-expand from local cache at 0 tokens when revisited
-- 5-Style Native Post Composer: Draft.js bridge, weighted 280-char counter, optional send interception & same-language reply matching
+- Native 5-Style Post Composer: One-click trigger inside post editors with lossless text insertion, character counter, and same-language reply matching
 
 3. Site-Aware 5-Style Multilingual Writer (⌥E / Alt+E)
-- Draft in ANY language and stream 5 genuinely distinct native-level versions in ANY of 20 global languages (English, Simplified/Traditional Chinese, Japanese, Korean, Spanish, French, German, Portuguese, Russian, Italian, Arabic, Hindi, Thai, Vietnamese, Indonesian, Turkish, Polish, Dutch, Ukrainian)
-- 5 customizable scene presets: X Post, GitHub / OSS (auto-reads Issue/PR context), Reddit / HN / Product Hunt, Gmail / Outlook / LinkedIn, and General Writing
-- Distraction-free whitelist scope: auto-hint pill appears only in multiline writing editors on whitelisted sites (never on search bars), with one-click site mute — while ⌥E / Alt+E works manually on any page
+- Draft in any language and stream 5 genuinely distinct native-level versions across 20+ global languages, with instant language switching inside the panel
+- 5 customizable writing presets tailored for social posts, developer issue/PR discussions, community forums, professional emails, and general writing
+- Distraction-free whitelist scope: auto-hint pill appears only in multiline editors on whitelisted sites (never on search bars), with one-click site mute — while ⌥E / Alt+E works manually on any page
 
 4. Video Bilingual Subtitles & Built-in PDF Bilingual Reader
-- Video Subtitles: Fullscreen-safe bilingual overlay for YouTube and Bilibili with playback-window prefetching and local caching
-- Built-in PDF.js Bilingual Reader: Drag-and-drop local PDFs or paste online URLs (e.g., arXiv papers) with two-column layout reading order, watermark filtering, fast chunked streaming, instant cached page restore, and Markdown export
+- Video Subtitles: Fullscreen-safe bilingual subtitle overlay on supported video platforms with playback-window prefetching and local caching
+- Built-in Bilingual PDF Reader: Drag-and-drop local PDFs or paste online paper URLs with two-column academic reading order, watermark filtering, fast chunked streaming, instant cached page restore, and Markdown export
 
-5. Own API Key, Native Protocols & Zero-Waste Local Cache
-- Native protocols for Google Gemini, Anthropic Claude, OpenAI, DeepSeek, OpenRouter, custom relays, and local Ollama — with zero-token protocol & model auto-detection and a searchable model selector
-- Per-scene model routing (fast models for reading/subtitles, flagship models for 5-style writing) + optional free Google Translate fallback
-- Strict per-channel & per-model 64-bit IndexedDB LRU cache (10,000 entries) with savings statistics and JSON export/import backup
-- 5 UI languages (English, Simplified Chinese, Traditional Chinese, Japanese, Korean). 100% local privacy — keys never leave your browser.
+5. Own API Key, Direct Connections & Zero-Waste Local Cache
+- Connects directly from your browser to major cloud AI providers, custom compatible endpoints, or local self-hosted models — with zero-token protocol & model auto-detection and a searchable model selector
+- Per-scene model routing (fast models for reading and subtitles, flagship models for 5-style writing) plus an optional free fallback translator when no API key is configured
+- Strict per-endpoint & per-model local IndexedDB LRU cache (10,000 entries) with token-savings statistics and JSON export/import backup
+- Supports 5 interface languages with 100% local-first privacy — your API keys never leave your browser
 
-Note: Paraline is an independent open-source project and is not affiliated with X Corp., GitHub, Reddit, Google, Anthropic, or OpenAI.
+Note: Paraline is an independent open-source project and is not affiliated with any third-party platform or AI service provider.
 ```
 
 ---

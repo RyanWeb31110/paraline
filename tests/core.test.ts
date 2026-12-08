@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { isNoiseCardLine, isTranslatableTweet } from '@/content/x/TweetTranslator';
 import { makeCacheKey, makeProfileCacheTag } from '@/core/cache';
 import { COMPOSE_PRESETS, detectPresetForHost } from '@/core/compose-presets';
 import { createTranslator, localizeDirectionName, localizeProfileLabel, localizeProviderName } from '@/core/i18n';
@@ -416,5 +417,23 @@ describe('Paraline streaming LLM calls', () => {
     expect(isHostAllowedForComposeHint('github.com', { ...base, composeScope: 'x-only' })).toBe(false);
     expect(isHostAllowedForComposeHint('random-dashboard.example.com', { ...base, composeScope: 'all' })).toBe(true);
     expect(isHostAllowedForComposeHint('gist.github.com', { ...base, composeScope: 'all' })).toBe(false);
+  });
+
+  it('filters X article card noise badges while preserving real titles and excerpts', () => {
+    expect(isNoiseCardLine('𝕏 文章')).toBe(true);
+    expect(isNoiseCardLine('X Article')).toBe(true);
+    expect(isNoiseCardLine('From anthropic.com')).toBe(true);
+    expect(isNoiseCardLine('github.com')).toBe(true);
+    expect(isNoiseCardLine('Show more')).toBe(true);
+    expect(isNoiseCardLine('19萬')).toBe(true);
+
+    expect(isNoiseCardLine('How to write viral Articles on X using Grok Bot')).toBe(false);
+    expect(isNoiseCardLine('Where it started')).toBe(false);
+    expect(
+      isTranslatableTweet(
+        'How to write viral Articles on X using Grok Bot\nWhere it started\nOn 24 Nov I posted an Article.',
+        'zh-CN',
+      ),
+    ).toBe(true);
   });
 });
