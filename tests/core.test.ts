@@ -6,6 +6,8 @@ import {
   expandShortUrlsInText,
   formatThreadMarkdown,
   formatTweetMarkdown,
+  parseCompactCount,
+  snowflakeToMs,
   stripTrackingParams,
   toOrigTwitterImageUrl,
 } from '@/content/x/xUtils';
@@ -602,5 +604,12 @@ describe('Paraline streaming LLM calls', () => {
     expect(threadMd).toContain('### 1/2');
     expect(threadMd).toContain('### 2/2');
     expect(threadMd).toContain('> 第二部分');
+
+    expect(parseCompactCount('12.5K')).toBe(12_500);
+    expect(parseCompactCount('4.2萬 次查看')).toBe(42_000);
+    expect(parseCompactCount('1.1万')).toBe(11_000);
+    expect(parseCompactCount('1,234 views')).toBe(1_234);
+    expect(parseCompactCount('2.3M')).toBe(2_300_000);
+    expect(snowflakeToMs('2133981701261189459')).toBeGreaterThan(1_700_000_000_000);
   });
 });

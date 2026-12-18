@@ -286,6 +286,31 @@ export function formatThreadMarkdown(items: TweetMarkdownInput[]): string {
   return [...header, sections.join('\n\n---\n\n')].join('\n').trim();
 }
 
+export function snowflakeToMs(id: string): number {
+  try {
+    const ms = Number((BigInt(id) >> 22n) + 1288834974657n);
+    return ms > 1288834974657 ? ms : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function parseCompactCount(raw: string): number {
+  const s = String(raw || '').trim().replace(/,/g, '');
+  if (!s) return 0;
+  const m = s.match(/(\d+(?:\.\d+)?)\s*([KMBkmb万萬亿億])?/);
+  if (!m) return 0;
+  const num = parseFloat(m[1]);
+  if (!Number.isFinite(num) || num <= 0) return 0;
+  const unit = (m[2] || '').toUpperCase();
+  if (unit === 'K') return Math.round(num * 1_000);
+  if (unit === 'M') return Math.round(num * 1_000_000);
+  if (unit === 'B') return Math.round(num * 1_000_000_000);
+  if (unit === '万' || unit === '萬') return Math.round(num * 10_000);
+  if (unit === '亿' || unit === '億') return Math.round(num * 100_000_000);
+  return Math.round(num);
+}
+
 /**
  * Extracts a numeric tweet status ID owned directly by `article` (not a nested quote article).
  */

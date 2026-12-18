@@ -10,6 +10,8 @@ import {
   extractArticleStatusInfo,
   formatAgeShort,
   formatCompactNumber,
+  parseCompactCount,
+  snowflakeToMs,
   type TweetMetrics,
 } from './xUtils';
 
@@ -516,6 +518,33 @@ function LeaderboardView({
   );
 }
 
+function parseDomViewsForArticle(article: HTMLElement): number {
+  // 1. Direct /analytics link in tweet action bar (present in both Classic and New Tailwind X)
+  const analyticsLinks = [...article.querySelectorAll<HTMLAnchorElement>('a[href*="/analytics"]')].filter(
+    (a) => a.closest('article') === article,
+  );
+  for (const a of analyticsLinks) {
+    const label = a.getAttribute('aria-label') || a.innerText || a.textContent || '';
+    const v = parseCompactCount(label);
+    if (v > 0) return v;
+  }
+
+  // 2. Action bar [role="group"] aria-label (e.g. "78 replies, 10 reposts, 118 likes, 30 bookmarks, 12500 views" or Chinese equivalent)
+  const groups = [...article.querySelectorAll<HTMLElement>('[role="group"]')].filter(
+    (g) => g.closest('article') === article,
+  );
+  for (let i = groups.length - 1; i >= 0; i--) {
+    const aria = groups[i].getAttribute('aria-label') || '';
+    if (!aria) continue;
+    const m = aria.match(/([\d.,]+\s*[KMBkmb万萬亿億]?)\s*(?:views?|次查看|次瀏覽|次浏览|件の表示|조회)/i);
+    if (m) {
+      const v = parseCompactCount(m[1]);
+      if (v > 0) return v;
+    }
+  }
+  return 0;
+}
+
 function findBookmarkButton(article: HTMLElement): HTMLButtonElement | null {
   const direct = article.querySelector<HTMLButtonElement>('[data-testid="bookmark"], [data-testid="removeBookmark"]');
   if (direct && direct.closest('article') === article) return direct;
@@ -714,7 +743,33 @@ export class XViralMonitor {
       if (!info) continue;
       this.articleById.set(info.id, article);
 
-      const rec = xTweetStore.get(info.id);
+      const domViews = parseDomViewsForArticle(article);
+      let rec = xTweetStore.get(info.id);
+      if (rec && domViews > rec.views) {
+        rec = { ...rec, views: domViews };
+        xTweetStore.ingest([rec]);
+      } else if (!rec && domViews > 0) {
+        const createdAtMs = snowflakeToMs(info.id);
+        if (createdAtMs > 0) {
+          rec = {
+            id: info.id,
+            authorName: info.handle,
+            authorHandle: info.handle,
+            createdAtMs,
+            views: domViews,
+            bookmarks: 0,
+            likes: 0,
+            retweets: 0,
+            replies: 0,
+            quotes: 0,
+            fullText: '',
+            urls: [],
+            media: [],
+            capturedAtMs: now,
+          };
+          xTweetStore.ingest([rec]);
+        }
+      }
       if (!rec) continue;
 
       this.syncBookmarkCount(article, rec.bookmarks);

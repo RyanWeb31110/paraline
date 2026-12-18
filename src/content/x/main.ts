@@ -121,22 +121,65 @@
     return rawUrl;
   }
 
+  function decodeTweetIdFromRelayId(relayId: unknown): string {
+    if (typeof relayId !== 'string' || !relayId) return '';
+    try {
+      const decoded = atob(relayId);
+      const m = decoded.match(/(?:Tweet|Status):(\d{6,})$/);
+      if (m) return m[1];
+    } catch {}
+    return '';
+  }
+
+  function snowflakeToMs(id: string): number {
+    try {
+      const ms = Number((BigInt(id) >> 22n) + 1288834974657n);
+      return ms > 1288834974657 ? ms : 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  function resolveTweetId(node: AnyObj): string {
+    const candidates = [
+      node.rest_id,
+      node.legacy?.id_str,
+      Array.isArray(node.edit_control?.edit_tweet_ids) ? node.edit_control.edit_tweet_ids[0] : '',
+      decodeTweetIdFromRelayId(node.id),
+    ];
+    for (const c of candidates) {
+      if (c != null) {
+        const s = String(c).trim();
+        if (/^\d{6,}$/.test(s)) return s;
+      }
+    }
+    return '';
+  }
+
   function unwrapTweetNode(node: AnyObj): AnyObj | null {
     if (!node || typeof node !== 'object') return null;
     if (node.__typename === 'TweetWithVisibilityResults' && node.tweet) return node.tweet;
-    if (node.tweet && typeof node.tweet === 'object' && node.tweet.rest_id) return node.tweet;
-    if (node.rest_id && (node.legacy || node.core)) return node;
+    if (node.tweet && typeof node.tweet === 'object' && resolveTweetId(node.tweet)) return node.tweet;
+    if (
+      (node.__typename === 'Tweet' || node.__isTweetResult === 'Tweet' || (node.rest_id && (node.legacy || node.details || node.counts))) &&
+      resolveTweetId(node)
+    ) {
+      return node;
+    }
     return null;
   }
 
   function extractTweetRecord(rawNode: AnyObj): AnyObj | null {
     const node = unwrapTweetNode(rawNode);
-    if (!node || !node.rest_id) return null;
-    const legacy: AnyObj = node.legacy || {};
-    const id = String(node.rest_id);
-    if (!/^\d{6,}$/.test(id)) return null;
+    if (!node) return null;
+    const id = resolveTweetId(node);
+    if (!id) return null;
 
-    // Author info (supports both classic user.legacy and newer 2025/2026 user.core schema)
+    const legacy: AnyObj = node.legacy || {};
+    const details: AnyObj = node.details || {};
+    const counts: AnyObj = node.counts || {};
+
+    // Author info (supports both classic user.legacy and newer 2025/2026 Relay user.core schema)
     const userRes: AnyObj = node.core?.user_results?.result || {};
     const userCore: AnyObj = userRes.core || {};
     const userLegacy: AnyObj = userRes.legacy || {};
@@ -144,40 +187,55 @@
     const authorName = String(userCore.name || userLegacy.name || authorHandle || '').trim();
     const authorAvatar = String(userRes.avatar?.image_url || userLegacy.profile_image_url_https || '').trim();
 
-    const createdAtMs = legacy.created_at ? Date.parse(String(legacy.created_at)) || 0 : 0;
-    const viewsRaw = node.views?.count ?? node.ext_views?.count ?? 0;
-    const views = Number.isFinite(Number(viewsRaw)) ? Math.max(0, Number(viewsRaw)) : 0;
-    const bookmarks = Math.max(0, Number(legacy.bookmark_count) || 0);
-    const likes = Math.max(0, Number(legacy.favorite_count) || 0);
-    const retweets = Math.max(0, Number(legacy.retweet_count) || 0);
-    const replies = Math.max(0, Number(legacy.reply_count) || 0);
-    const quotes = Math.max(0, Number(legacy.quote_count) || 0);
+    const createdAtMs =
+      (Number(details.created_at_ms) > 0 ? Number(details.created_at_ms) : 0) ||
+      (legacy.created_at ? Date.parse(String(legacy.created_at)) || 0 : 0) ||
+      snowflakeToMs(id);
 
-    // Full text (prefer note_tweet for long-form tweets)
+    const viewsRaw =
+      node.views?.count ??
+      node.ext_views?.count ??
+      node.view_count_info?.count ??
+      node.views_info?.count ??
+      counts.view_count ??
+      counts.views_count ??
+      node.view_count ??
+      0;
+    const views = Number.isFinite(Number(viewsRaw)) ? Math.max(0, Number(viewsRaw)) : 0;
+    const bookmarks = Math.max(0, Number(counts.bookmark_count ?? legacy.bookmark_count) || 0);
+    const likes = Math.max(0, Number(counts.favorite_count ?? legacy.favorite_count) || 0);
+    const retweets = Math.max(0, Number(counts.retweet_count ?? legacy.retweet_count) || 0);
+    const replies = Math.max(0, Number(counts.reply_count ?? legacy.reply_count) || 0);
+    const quotes = Math.max(0, Number(counts.quote_count ?? legacy.quote_count) || 0);
+
+    // Full text (prefer note_tweet for long-form tweets, then Relay details.full_text, then legacy.full_text)
     const noteRes: AnyObj = node.note_tweet?.note_tweet_results?.result || {};
     const isLongNote = Boolean(noteRes.text);
-    const fullText = String(noteRes.text || legacy.full_text || '').trim();
+    const fullText = String(noteRes.text || details.full_text || legacy.full_text || '').trim();
 
-    // URL entities (merge legacy + note_tweet)
+    // URL entities (merge Relay details.url_entities + top-level url_entities + legacy + note_tweet)
     const urlSeen = new Set<string>();
     const urls: Array<{ shortUrl: string; expandedUrl: string; displayUrl: string }> = [];
     const addUrls = (arr: unknown) => {
       if (!Array.isArray(arr)) return;
       for (const item of arr) {
         if (!item || typeof item !== 'object') continue;
-        const shortUrl = String((item as AnyObj).url || '').trim();
-        const expandedUrl = String((item as AnyObj).expanded_url || '').trim();
-        const displayUrl = String((item as AnyObj).display_url || '').trim();
+        const io = item as AnyObj;
+        const shortUrl = String(io.url || io.short_url || '').trim();
+        const expandedUrl = String(io.expanded_url || io.expandedUrl || '').trim();
+        const displayUrl = String(io.display_url || io.displayUrl || '').trim();
         if (shortUrl && expandedUrl && !urlSeen.has(shortUrl)) {
           urlSeen.add(shortUrl);
           urls.push({ shortUrl, expandedUrl, displayUrl });
         }
       }
     };
+    addUrls(details.url_entities);
+    addUrls(node.url_entities);
     addUrls(legacy.entities?.urls);
     addUrls(noteRes.entity_set?.urls);
 
-    // Media entities (orig photos + highest-bitrate MP4 video/GIF)
+    // Media entities (orig photos + highest-bitrate MP4 video/GIF; supports both Relay media_entities2 and legacy.extended_entities.media)
     const media: Array<{
       type: 'photo' | 'video' | 'animated_gif';
       url: string;
@@ -185,35 +243,65 @@
       width?: number;
       height?: number;
     }> = [];
-    const rawMedia: unknown = legacy.extended_entities?.media || legacy.entities?.media;
-    if (Array.isArray(rawMedia)) {
-      for (const m of rawMedia) {
+    const mediaSeen = new Set<string>();
+    const pushMedia = (item: {
+      type: 'photo' | 'video' | 'animated_gif';
+      url: string;
+      bestUrl: string;
+      width?: number;
+      height?: number;
+    }) => {
+      if (!item.bestUrl || mediaSeen.has(item.bestUrl)) return;
+      mediaSeen.add(item.bestUrl);
+      media.push(item);
+    };
+
+    const parseRelayMediaList = (arr: unknown) => {
+      if (!Array.isArray(arr)) return;
+      for (const m of arr) {
         if (!m || typeof m !== 'object') continue;
         const mo = m as AnyObj;
-        const mType = mo.type === 'video' ? 'video' : mo.type === 'animated_gif' ? 'animated_gif' : 'photo';
-        const thumbUrl = String(mo.media_url_https || mo.media_url || '').trim();
+        const info: AnyObj = mo.media_results?.result?.media_info || mo.media_info || mo;
+        const tn = String(info.__typename || mo.type || '');
+        const isVideo = /video/i.test(tn) && !/gif/i.test(tn);
+        const isGif = /gif/i.test(tn);
+        const mType: 'photo' | 'video' | 'animated_gif' = isVideo ? 'video' : isGif ? 'animated_gif' : 'photo';
+
+        const thumbUrl = String(
+          info.original_img_url || info.preview_image?.original_img_url || mo.media_url_https || mo.media_url || '',
+        ).trim();
         let bestUrl = thumbUrl ? toOrigPhotoUrl(thumbUrl) : '';
-        if (mType === 'video' || mType === 'animated_gif') {
-          const variants = Array.isArray(mo.video_info?.variants) ? (mo.video_info.variants as AnyObj[]) : [];
+
+        const variants: AnyObj[] = Array.isArray(info.variants)
+          ? info.variants
+          : Array.isArray(mo.video_info?.variants)
+            ? mo.video_info.variants
+            : [];
+        if (mType === 'video' || mType === 'animated_gif' || variants.length > 0) {
           const mp4s = variants
-            .filter((v) => v && v.content_type === 'video/mp4' && typeof v.url === 'string')
-            .sort((a, b) => (Number(b.bitrate) || 0) - (Number(a.bitrate) || 0));
+            .filter((v) => v && /mp4/i.test(String(v.content_type || '')) && typeof v.url === 'string')
+            .sort((a, b) => (Number(b.bit_rate ?? b.bitrate) || 0) - (Number(a.bit_rate ?? a.bitrate) || 0));
           if (mp4s.length > 0) bestUrl = String(mp4s[0].url);
         }
+
         if (bestUrl) {
-          media.push({
-            type: mType,
+          pushMedia({
+            type: variants.length > 0 && mType === 'photo' ? 'video' : mType,
             url: thumbUrl || bestUrl,
             bestUrl,
-            width: Number(mo.original_info?.width) || undefined,
-            height: Number(mo.original_info?.height) || undefined,
+            width: Number(info.original_img_width || mo.original_info?.width) || undefined,
+            height: Number(info.original_img_height || mo.original_info?.height) || undefined,
           });
         }
       }
-    }
+    };
 
-    const quotedRes = unwrapTweetNode(node.quoted_status_result?.result);
-    const quotedTweetId = quotedRes?.rest_id ? String(quotedRes.rest_id) : undefined;
+    parseRelayMediaList(node.media_entities2);
+    parseRelayMediaList(legacy.extended_entities?.media);
+    parseRelayMediaList(legacy.entities?.media);
+
+    const quotedRes = unwrapTweetNode(node.quoted_status_result?.result || node.quoted_result?.result);
+    const quotedTweetId = quotedRes ? resolveTweetId(quotedRes) || undefined : undefined;
 
     return {
       id,
@@ -259,8 +347,9 @@
       // If this node looks like a tweet result, extract it AND keep traversing for retweets/quotes
       if (
         obj.__typename === 'Tweet' ||
+        obj.__isTweetResult === 'Tweet' ||
         obj.__typename === 'TweetWithVisibilityResults' ||
-        (typeof obj.rest_id === 'string' && obj.legacy && typeof obj.legacy.full_text === 'string')
+        (typeof obj.rest_id === 'string' && (obj.legacy?.full_text || obj.details?.full_text))
       ) {
         const rec = extractTweetRecord(obj);
         if (rec) out.set(rec.id, rec);
