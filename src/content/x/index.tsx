@@ -1,12 +1,13 @@
 import { render } from 'preact';
 import { createTranslator, localizeDirectionName } from '@/core/i18n';
 import { getLangMeta } from '@/core/languages';
-import { detectDominantScript, shouldAutoSuggestCompose } from '@/core/parsers';
+import { shouldAutoSuggestCompose } from '@/core/parsers';
 import { DEFAULT_DIRECTIONS } from '@/core/prompts';
 import { formatShortcut, matchesShortcut } from '@/core/shortcuts';
-import { loadSettings, onSettingsChanged, patchSettings } from '@/core/storage';
+import { loadSettings, onSettingsChanged } from '@/core/storage';
 import type { AppSettings, ComposeDirection, ComposeVariant, TargetLang } from '@/core/types';
 import { COMPOSE_PANEL_CSS, ComposePanel, type ProfileSummary } from './ComposePanel';
+import { XMediaReorder } from './MediaReorder';
 import { XTweetTranslator } from './TweetTranslator';
 
 declare global {
@@ -17,7 +18,6 @@ declare global {
 
 const SEND_SEL = '[data-testid="tweetButton"], [data-testid="tweetButtonInline"]';
 const EDITOR_SEL = '[data-testid^="tweetTextarea_"][contenteditable="true"]';
-const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 function detectXTheme(): 'light' | 'dim' | 'dark' {
   const bg = getComputedStyle(document.body).backgroundColor || '';
@@ -30,7 +30,9 @@ function detectXTheme(): 'light' | 'dim' | 'dark' {
 }
 
 function editorText(ed: HTMLElement): string {
-  return (ed.innerText || ed.textContent || '').replace(/\u200B/g, '');
+  const blocks = ed.querySelectorAll<HTMLElement>('[data-block="true"]');
+  const draft = blocks.length ? Array.from(blocks, block => block.textContent ?? '').join('\n') : ed.innerText || ed.textContent || '';
+  return draft.replace(/\u200B/g, '');
 }
 
 function composerOf(node: Element | null): HTMLElement | null {
@@ -44,12 +46,6 @@ function composerOf(node: Element | null): HTMLElement | null {
 
 function editorsIn(comp: HTMLElement): HTMLElement[] {
   return [...comp.querySelectorAll<HTMLElement>(EDITOR_SEL)];
-}
-
-function isReplyBtn(btn: Element | null): boolean {
-  if (!btn) return false;
-  const txt = (btn.textContent || '').trim();
-  return /回复|Reply/i.test(txt) || btn.getAttribute('data-testid') === 'tweetButtonInline';
 }
 
 function replyTargetTweetText(comp: HTMLElement): HTMLElement | null {
@@ -119,26 +115,6 @@ function ensureToolbarStyles() {
       border-color: transparent;
       color: #ffffff;
     }
-    .plx-keep-chip {
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      width: 30px;
-      height: 30px;
-      margin-left: 4px;
-      border-radius: 999px;
-      border: 1px solid rgba(148, 163, 184, 0.45);
-      color: #94a3b8;
-      font-size: 12px;
-      font-weight: 700;
-      cursor: pointer;
-      user-select: none;
-    }
-    .plx-keep-chip.on {
-      border-color: #f59e0b;
-      background: rgba(245, 158, 11, 0.16);
-      color: #f59e0b;
-    }
     .plx-toast-box {
       position: fixed;
       top: 16px;
@@ -193,7 +169,6 @@ interface PanelState {
   reqId: number;
   loading: boolean;
   error: string;
-  fromSend: boolean;
   hostEl: HTMLElement | null;
   mountEl: HTMLElement | null;
 }
@@ -204,7 +179,6 @@ interface PanelState {
 
   ensureToolbarStyles();
   let settings: AppSettings = await loadSettings();
-  let bypassSend = false;
   let lastFocusedEd: HTMLElement | null = null;
 
   document.addEventListener(
@@ -293,6 +267,7 @@ interface PanelState {
   function closePanel(st: PanelState) {
     cancelReq(st);
     st.loading = false;
+    if (st.mountEl) render(null, st.mountEl);
     st.hostEl?.remove();
     st.hostEl = null;
     st.mountEl = null;
@@ -384,7 +359,6 @@ interface PanelState {
         loading={st.loading}
         error={st.error}
         showNotes={settings.xComposer.showNotes}
-        fromSend={st.fromSend}
         onChangeTargetLang={async (lang) => {
           st.targetLang = lang;
           await chrome.runtime.sendMessage({ type: 'setComposeTargetLang', targetLang: lang }).catch(() => {});
@@ -401,7 +375,6 @@ interface PanelState {
             await setEditorText(st.ed, text);
             st.selectedIdx = idx;
             st.appliedText = text;
-            (st.ed as HTMLElement & { __plChosen?: string }).__plChosen = norm(text);
             renderPanel(st);
             syncComposerToolbars();
           } catch (err) {
@@ -413,29 +386,10 @@ interface PanelState {
             await setEditorText(st.ed, st.origDraft);
             st.selectedIdx = -1;
             st.appliedText = '';
-            (st.ed as HTMLElement & { __plChosen?: string }).__plChosen = '';
             renderPanel(st);
             syncComposerToolbars();
           } catch (err) {
             showToast(`恢复原稿失败：${(err as Error).message || err}`, 3200);
-          }
-        }}
-        onSendOriginal={async () => {
-          const { comp, ed, origDraft } = st;
-          closePanel(st);
-          if (norm(editorText(ed)) !== norm(origDraft)) {
-            try {
-              await setEditorText(ed, origDraft);
-            } catch {}
-          }
-          const btn = comp.querySelector<HTMLElement>(SEND_SEL);
-          if (btn) {
-            bypassSend = true;
-            try {
-              btn.click();
-            } finally {
-              bypassSend = false;
-            }
           }
         }}
         onCopy={(idx, text) => {
@@ -465,25 +419,25 @@ interface PanelState {
     );
   }
 
-  async function openComposePanel(comp: HTMLElement, targetEd?: HTMLElement | null, fromSend = false) {
-    const ed = targetEd || pickEditor(comp);
+  async function openComposePanel(comp: HTMLElement) {
+    const ed = pickEditor(comp);
     if (!ed) return;
-    const cur = editorText(ed).trim();
-    if (!cur) {
+    const cur = editorText(ed);
+    if (!cur.trim()) {
       showToast('请先输入草稿内容，再点击「✦ 5选写作」');
       return;
     }
 
-    let st = panelStates.get(comp);
-    if (st && st.hostEl?.isConnected && !fromSend && norm(cur) === norm(st.appliedText)) {
+    for (const other of openPanels) {
+      if (other.comp === comp && other.ed !== ed) closePanel(other);
+    }
+    let st = panelStates.get(ed);
+    if (st?.hostEl?.isConnected && st.appliedText) {
       closePanel(st);
       return;
     }
 
-    const isSame =
-      st &&
-      st.ed === ed &&
-      (norm(cur) === norm(st.origDraft) || (st.appliedText && norm(cur) === norm(st.appliedText)));
+    const isSame = st && (cur === st.origDraft || !!st.appliedText);
 
     if (!st) {
       st = {
@@ -500,14 +454,12 @@ interface PanelState {
         reqId: 0,
         loading: false,
         error: '',
-        fromSend,
         hostEl: null,
         mountEl: null,
       };
-      panelStates.set(comp, st);
+      panelStates.set(ed, st);
     } else {
-      st.ed = ed;
-      st.fromSend = fromSend;
+      st.comp = comp;
       if (!isSame) {
         st.origDraft = cur;
         st.selectedIdx = -1;
@@ -517,8 +469,9 @@ interface PanelState {
 
     ensurePanelMount(st);
     await refreshProfiles(st);
+    if (!st.hostEl?.isConnected || st.ed !== ed) return;
     const hasAny = st.variants.some((v) => v.text.trim());
-    if (!isSame || !hasAny || st.error) {
+    if (!st.appliedText && (!isSame || !hasAny || st.error)) {
       startGeneration(st, { refinement: '', regenerate: false });
     } else {
       renderPanel(st);
@@ -526,6 +479,12 @@ interface PanelState {
   }
 
   function syncComposerToolbars() {
+    for (const state of openPanels) {
+      if (!settings.xComposer.enabled || !state.ed.isConnected || !state.hostEl?.isConnected || !editorText(state.ed).trim()) {
+        closePanel(state);
+        panelStates.delete(state.ed);
+      }
+    }
     const t = createTranslator(settings.uiLang);
     const shortcutLabel = formatShortcut(settings.shortcuts.openCompose);
     const targetLang = settings.xComposer.composeTargetLang;
@@ -534,6 +493,9 @@ interface PanelState {
       const comp = composerOf(btn);
       if (!comp) return;
       const eds = editorsIn(comp);
+      for (const editor of eds) {
+        if (!settings.xComposer.enabled || !editorText(editor).trim()) panelStates.delete(editor);
+      }
       const needsTr = eds.some((ed) => shouldAutoSuggestCompose(editorText(ed), targetLang));
       const list = comp.querySelector<HTMLElement>('[data-testid="toolBar"] [data-testid="ScrollSnap-List"]');
 
@@ -552,103 +514,26 @@ interface PanelState {
           trigger.addEventListener('click', (e) => {
             e.preventDefault();
             e.stopPropagation();
-            void openComposePanel(comp, pickEditor(comp), false);
+            void openComposePanel(comp);
           });
           if (list) list.appendChild(trigger);
           else btn.before(trigger);
         }
-        trigger.textContent = t('composePill');
+        if (trigger.textContent !== t('composePill')) trigger.textContent = t('composePill');
         trigger.title = `Paraline → ${targetName}${shortcutLabel ? ` (${shortcutLabel})` : ''}`;
         trigger.classList.toggle('ready', needsTr);
       }
 
-      const oldKeep = comp.querySelector<HTMLElement>('[data-paraline-x="keep"]');
-      const showKeep = settings.xComposer.enabled && settings.xComposer.interceptSend && !isReplyBtn(btn) && needsTr;
-      if (!showKeep) {
-        oldKeep?.remove();
-      } else {
-        let chip = oldKeep;
-        if (!chip) {
-          chip = document.createElement('span');
-          chip.setAttribute('data-paraline-x', 'keep');
-          chip.setAttribute('data-paraline-ignore', '1');
-          chip.className = 'plx-keep-chip';
-          chip.addEventListener('mousedown', (e) => e.preventDefault());
-          chip.addEventListener('click', (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            void patchSettings((prev) => ({
-              ...prev,
-              xComposer: { ...prev.xComposer, keepOriginal: !prev.xComposer.keepOriginal },
-            }));
-          });
-          if (list) list.appendChild(chip);
-          else btn.before(chip);
-        }
-        chip.textContent = t('keepOrigChip');
-        chip.classList.toggle('on', settings.xComposer.keepOriginal);
-        chip.title = settings.xComposer.keepOriginal ? t('keepOrigOnTitle') : t('keepOrigOffTitle');
-      }
     });
   }
 
-  function interceptSend(e: Event, from: Element) {
-    const comp = composerOf(from);
-    if (!comp) return;
-    if (bypassSend || !settings.xComposer.enabled || !settings.xComposer.interceptSend) {
-      const st = panelStates.get(comp);
-      if (st) closePanel(st);
-      return;
-    }
-    const sendBtn = comp.querySelector(SEND_SEL);
-    const isReply = isReplyBtn(sendBtn);
-    if (settings.xComposer.keepOriginal && !isReply) {
-      const st = panelStates.get(comp);
-      if (st) closePanel(st);
-      return;
-    }
-
-    const targetLang = settings.xComposer.composeTargetLang;
-    const st = panelStates.get(comp);
-    const targetEd = editorsIn(comp).find((ed) => {
-      const txt = editorText(ed);
-      if (!shouldAutoSuggestCompose(txt, targetLang)) return false;
-      const chosen = (ed as HTMLElement & { __plChosen?: string }).__plChosen;
-      if (chosen && norm(txt) === chosen) return false;
-      if (st && st.ed === ed && st.selectedIdx >= 0 && !shouldAutoSuggestCompose(txt, targetLang)) return false;
-      return true;
-    });
-    if (!targetEd) {
-      if (st) closePanel(st);
-      return;
-    }
-
-    if (isReply && settings.xComposer.replyLang === 'follow') {
-      const target = replyTargetTweetText(comp);
-      if (target) {
-        const replyScript = detectDominantScript(target.innerText || '');
-        const draftScript = detectDominantScript(editorText(targetEd));
-        if (replyScript !== 'unknown' && replyScript === draftScript) {
-          if (st) closePanel(st);
-          showToast('与对方推文同语种，按原样直接回复', 2000);
-          return;
-        }
-      }
-    }
-
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    void openComposePanel(comp, targetEd, true);
-  }
-
-  window.addEventListener(
-    'click',
-    (e) => {
-      const btn = (e.target as Element | null)?.closest?.(SEND_SEL);
-      if (btn) interceptSend(e, btn);
-    },
-    true,
-  );
+  document.addEventListener('input', event => {
+    const editor = (event.target as Element | null)?.closest?.<HTMLElement>(EDITOR_SEL);
+    if (!editor || editorText(editor).trim()) return;
+    const state = panelStates.get(editor);
+    if (state) closePanel(state);
+    panelStates.delete(editor);
+  }, true);
 
   window.addEventListener(
     'keydown',
@@ -666,13 +551,8 @@ interface PanelState {
           const send = document.querySelector(SEND_SEL);
           if (send) comp = composerOf(send);
         }
-        if (comp) void openComposePanel(comp, pickEditor(comp), false);
+        if (comp) void openComposePanel(comp);
         else showToast('No X post/reply box found on this page');
-        return;
-      }
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.isComposing) {
-        const ed = (e.target as Element | null)?.closest?.(EDITOR_SEL);
-        if (ed) interceptSend(e, ed);
       }
     },
     true,
@@ -681,6 +561,10 @@ interface PanelState {
   // One-click per-tweet translator under foreign-language posts on X
   const tweetTranslator = new XTweetTranslator(settings, detectXTheme);
   tweetTranslator.start();
+
+  // Lossless multi-image drag-to-reorder bar in X post/reply composers
+  const mediaReorder = new XMediaReorder(settings, detectXTheme);
+  mediaReorder.start();
 
   // Observe X DOM updates for composers
   let scanTimer: number | null = null;
@@ -697,6 +581,7 @@ interface PanelState {
   onSettingsChanged((next) => {
     settings = next;
     tweetTranslator.updateSettings(next);
+    mediaReorder.updateSettings(next);
     syncComposerToolbars();
     for (const st of openPanels) {
       st.directions = next.xComposer.directions;

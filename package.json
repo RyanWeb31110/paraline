@@ -1,6 +1,6 @@
 {
   "name": "paraline",
-  "version": "0.1.1",
+  "version": "0.3.1",
   "private": true,
   "type": "module",
   "description": "Paraline — Open-source, own-API-key AI bilingual translator & 5-style multilingual writer for Web, X, YouTube & PDF.",
@@ -23,17 +23,25 @@
     "zip": "pnpm run build && node scripts/pack.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:extension": "pnpm build && node tests/extension.mjs",
     "icons": "node scripts/generate-icons.mjs",
     "assets": "node scripts/generate-store-assets.mjs"
   },
   "dependencies": {
+    "@noble/hashes": "^2.0.1",
+    "dompurify": "^3.3.1",
+    "idb": "^8.0.3",
+    "katex": "^0.19.1",
+    "lucide-preact": "^1.91.0",
+    "marked": "^17.0.1",
     "pdfjs-dist": "^5.2.133",
-    "preact": "^10.26.4"
+    "preact": "^10.27.2"
   },
   "devDependencies": {
     "@preact/preset-vite": "^2.10.2",
     "@tailwindcss/vite": "^4.1.4",
     "@types/chrome": "^0.0.320",
+    "playwright-core": "^1.59.1",
     "tailwindcss": "^4.1.4",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",

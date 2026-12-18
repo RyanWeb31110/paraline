@@ -35,6 +35,7 @@ interface HttpError extends Error {
 }
 
 interface CallOptions {
+  pngBase64?: string;
   stream?: boolean;
   signal?: AbortSignal;
   onText?: (chunk: string) => void;
@@ -68,7 +69,10 @@ export async function anthropicCall(
     stream,
     ...extra,
     system: useCache ? [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }] : system,
-    messages: [{ role: 'user', content: user }],
+    messages: [{ role: 'user', content: opts.pngBase64 ? [
+      { type: 'image', source: { type: 'base64', media_type: 'image/png', data: opts.pngBase64 } },
+      { type: 'text', text: user },
+    ] : user }],
   };
   if (typeof temperature === 'number') body.temperature = temperature;
 
@@ -170,7 +174,9 @@ export async function geminiCall(
 
   const body: Record<string, unknown> = {
     systemInstruction: { parts: [{ text: system }] },
-    contents: [{ role: 'user', parts: [{ text: user }] }],
+    contents: [{ role: 'user', parts: opts.pngBase64 ? [
+      { inlineData: { mimeType: 'image/png', data: opts.pngBase64 } }, { text: user },
+    ] : [{ text: user }] }],
     generationConfig,
   };
 
@@ -237,7 +243,9 @@ export async function openaiCall(
     ...extra,
     messages: [
       { role: 'system', content: system },
-      { role: 'user', content: user },
+      { role: 'user', content: opts.pngBase64 ? [
+        { type: 'text', text: user }, { type: 'image_url', image_url: { url: `data:image/png;base64,${opts.pngBase64}` } },
+      ] : user },
     ],
   };
   if (typeof maxTokens === 'number') body.max_tokens = maxTokens;
@@ -268,12 +276,14 @@ export async function openaiCall(
     for (const line of lines) {
       const m = line.match(/^data:\s*(.*)$/);
       if (!m || !m[1] || m[1] === '[DONE]') continue;
-      let j: { choices?: Array<{ delta?: { content?: string } }> };
+      let j: { choices?: Array<{ delta?: { content?: string }; finish_reason?: string }>; error?: { message?: string } };
       try {
         j = JSON.parse(m[1]);
       } catch {
         continue;
       }
+      if (j.error) throw new Error(j.error.message || 'Model stream error');
+      if (j.choices?.[0]?.finish_reason === 'length') throw new Error('Model response truncated');
       const d = j.choices?.[0]?.delta?.content;
       if (d) {
         full += d;
@@ -428,7 +438,7 @@ export async function discoverEndpoint(base: string, apiKey: string): Promise<Di
 }
 
 // ---------------- Unified Model Runner & High-Level Streams ----------------
-async function callModel(
+export async function callModel(
   profile: ModelProfile,
   system: string,
   user: string,
@@ -452,10 +462,7 @@ async function withParamFallback<T>(
   } catch (e) {
     const err = e as HttpError;
     if (opts.externalSignal?.aborted) throw err;
-    if (err.status && err.status >= 400 && err.status < 500 && err.status !== 400 && err.status !== 422) {
-      throw err;
-    }
-    if (!hasExtra && err.name !== 'AbortError') throw err;
+    if (!hasExtra || (err.status !== 400 && err.status !== 422)) throw err;
     return await run({}, fallbackMs, false);
   }
 }
@@ -650,11 +657,12 @@ export async function pingProfile(profile: ModelProfile): Promise<{ sample: stri
   }
 }
 
-export async function googleTranslate(text: string, targetLang: TargetLang): Promise<string> {
+export async function googleTranslate(text: string, targetLang: TargetLang, signal?: AbortSignal): Promise<string> {
   const tl = getLangMeta(targetLang).googleCode;
   const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=${encodeURIComponent(tl)}&dt=t`;
   const r = await fetch(url, {
     method: 'POST',
+    signal,
     headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
     body: 'q=' + encodeURIComponent(text),
   });

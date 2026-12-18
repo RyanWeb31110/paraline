@@ -42,6 +42,14 @@ export const PROVIDERS: Record<ProviderId, ProviderPreset> = {
     recommendedModels: ['deepseek-chat', 'deepseek-reasoner'],
     fastExtra: { thinking: { type: 'disabled' } },
   },
+  rootflowai: {
+    name: 'RootFlowAI',
+    apiType: 'openai',
+    base: 'https://us.rootflowai.com/v1',
+    model: 'deepseek-v4.1-flash',
+    recommendedModels: ['deepseek-v4.1-flash'],
+    fastExtra: {},
+  },
   openrouter: {
     name: 'OpenRouter',
     apiType: 'openai',
@@ -119,7 +127,12 @@ export function normalizeGeminiModelsUrl(base: string): string {
 }
 
 export function isLocalEndpoint(base: string): boolean {
-  return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?/i.test(base.trim());
+  return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/|$)/i.test(base.trim());
+}
+
+export function sameEndpointOrigin(first: string, second: string) {
+  try { return new URL(first).origin === new URL(second).origin; }
+  catch { return false; }
 }
 
 export function isBuiltinHost(base: string): boolean {

@@ -28,7 +28,7 @@
 - 单条帖子、文章预览卡片与简介一键翻译：仅在外语内容下方显示轻量按钮；展开流式译文卡，自带「只看译文 / 显示原文」、复制、重译、收起，自动适配浅色 / 暗蓝 / 纯黑主题
 - 长文逐段渐进翻译：顶部毛玻璃吸顶进度栏（显示已译段数），支持随滚按需续翻、随时暂停/继续、只看译文与还原原文
 - 已缓存内容重访自动秒展开：刷新或重访看过的帖子/长文，0 Token 瞬间展开
-- 帖子 5 选母语写作：编辑器一键唤起、无损回填、字数统计与同语种回复跟随
+- 帖子 5 选母语写作：主动唤起、填入译文、恢复原文、字数统计，发布和回复始终使用 X 原生按钮或快捷键
 
 三、全网全语种「5 选母语写作」（⌥E / Alt+E）
 - 支持任意源语言与 20 多种全球主流语言互写，面板内一键切换目标语种
@@ -38,7 +38,7 @@
 
 四、视频双语字幕 & 内置 PDF 双语阅读器
 - 视频双语字幕：支持主流视频网站字幕轨实时双语叠层，按播放进度按需预取，兼容全屏观看
-- 内置双语 PDF 阅读器：拖入本地 PDF 或加载在线论文链接，支持双栏论文分栏顺序、过滤旋转水印、小批次极速流式翻译、翻页自动恢复缓存与一键导出 Markdown
+- Paraline Paper：PDF 对照翻译、概览、带引用问答、框选公式和表格提取、本地文献库、批注、Markdown 笔记及可选的 WebDAV、Zotero 同步
 
 五、自有 API Key 直连 & 本地缓存隐私保护
 - 兼容主流大模型原生接口、自定义中转接口以及本机部署的本地模型服务
@@ -73,7 +73,7 @@ Most translation extensions only help you read—and lock AI models behind month
 - One-Click Post, Card & Bio Translation: Subtle button under foreign-language posts, embedded article preview cards, and user bios; streams a Light/Dim/Dark-adaptive card with Hide Original toggle, Copy, Retry, and Collapse
 - Progressive Long-Form Article Translation: Frosted-glass sticky progress bar with scroll-on-demand translation, Pause/Resume, Hide Original toggle, and one-click Restore
 - Instant Auto-Restore: Previously translated posts & articles auto-expand from local cache at 0 tokens when revisited
-- Native 5-Style Post Composer: One-click trigger inside post editors with lossless text insertion, character counter, and same-language reply matching
+- Native 5-Style Post Composer: Manually insert or restore text and check character counts. X handles posting and replies directly.
 
 3. Site-Aware 5-Style Multilingual Writer (⌥E / Alt+E)
 - Draft in any language and stream 5 genuinely distinct native-level versions across 20+ global languages, with instant language switching inside the panel
@@ -82,7 +82,7 @@ Most translation extensions only help you read—and lock AI models behind month
 
 4. Video Bilingual Subtitles & Built-in PDF Bilingual Reader
 - Video Subtitles: Fullscreen-safe bilingual subtitle overlay on supported video platforms with playback-window prefetching and local caching
-- Built-in Bilingual PDF Reader: Drag-and-drop local PDFs or paste online paper URLs with two-column academic reading order, watermark filtering, fast chunked streaming, instant cached page restore, and Markdown export
+- Paraline Paper: Bilingual reading, summaries, source-linked questions, formula and table extraction, local library, highlights, Markdown notes and optional WebDAV and Zotero sync
 
 5. Own API Key, Direct Connections & Zero-Waste Local Cache
 - Connects directly from your browser to major cloud AI providers, custom compatible endpoints, or local self-hosted models — with zero-token protocol & model auto-detection and a searchable model selector
@@ -116,7 +116,7 @@ Provide user-controlled, own-API-key AI bilingual reading and 5-style multilingu
 - **`contextMenus`**:
   > Adds right-click context menu shortcuts to toggle translation on the current page or open a PDF link in Paraline's built-in bilingual PDF reader.
 - **`host_permissions` & `optional_host_permissions`**:
-  > Required so the MV3 service worker can send streaming requests directly from the user's browser to their selected AI providers (Anthropic, OpenAI, Google Gemini, DeepSeek, OpenRouter, custom relays, or local Ollama), detect available models on user-configured endpoints, and fetch online PDFs explicitly opened in the built-in PDF reader.
+  > Access selected AI providers, detect models on user-configured endpoints, fetch PDFs on demand, and optionally connect to the user's WebDAV server, Zotero and file storage when they initiate a manual sync.
 - **Broad content script match (`http://*/*`, `https://*/*`)**:
   > Enables on-demand bilingual web page translation, selection quick-translate, and manual/whitelisted 5-style writing on pages the user chooses to read or write on. Page text is never transmitted unless the user explicitly triggers translation/writing or manually adds the domain to their auto-translate list.
 - **Remote Code**:

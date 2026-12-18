@@ -133,13 +133,11 @@ export interface ComposePanelProps {
   loading: boolean;
   error: string;
   showNotes: boolean;
-  fromSend: boolean;
   onChangeTargetLang: (lang: TargetLang) => void;
   onChangeProfile: (profileId: string) => void;
   onGenerate: (opts: { refinement: string; regenerate: boolean }) => void;
   onPickVariant: (idx: number, text: string) => void;
   onRestoreOriginal: () => void;
-  onSendOriginal: () => void;
   onCopy: (idx: number, text: string) => void;
   onClose: () => void;
 }
@@ -158,13 +156,11 @@ export function ComposePanel({
   loading,
   error,
   showNotes,
-  fromSend,
   onChangeTargetLang,
   onChangeProfile,
   onGenerate,
   onPickVariant,
   onRestoreOriginal,
-  onSendOriginal,
   onCopy,
   onClose,
 }: ComposePanelProps) {
@@ -232,11 +228,6 @@ export function ComposePanel({
           >
             {loading ? t('generating') : t('regenerate')}
           </button>
-          {fromSend && (
-            <button type="button" class="plx-btn plx-btn-sendzh" onClick={onSendOriginal}>
-              {t('sendOrig')}
-            </button>
-          )}
           <button type="button" class="plx-close" title="Esc" onClick={onClose}>
             ×
           </button>
@@ -524,10 +515,6 @@ export const COMPOSE_PANEL_CSS = `
   .plx-btn:disabled {
     opacity: 0.5;
     cursor: not-allowed;
-  }
-  .plx-btn-sendzh {
-    border-color: rgba(245, 158, 11, 0.5);
-    color: #d97706;
   }
   .plx-close {
     border: none;

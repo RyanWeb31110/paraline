@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { hasOrderChanged, isRemoveButtonLabel, reorderItems, sortIndicesByVisualOrder } from '@/content/x/MediaReorder';
 import { isNoiseCardLine, isTranslatableTweet } from '@/content/x/TweetTranslator';
 import { makeCacheKey, makeProfileCacheTag } from '@/core/cache';
 import { COMPOSE_PRESETS, detectPresetForHost } from '@/core/compose-presets';
@@ -20,6 +21,8 @@ import {
   normalizeAnthropicUrl,
   normalizeGeminiGenerateUrl,
   normalizeOpenAIUrl,
+  normalizeProfile,
+  sameEndpointOrigin,
   resolveProfile,
 } from '@/core/providers';
 import { DEFAULT_SHORTCUTS, formatShortcut, matchesShortcut } from '@/core/shortcuts';
@@ -29,6 +32,7 @@ import {
   normalizeBilingualStyle,
   normalizeDisplayMode,
   normalizeTranslateScope,
+  normalizeSettings,
 } from '@/core/storage';
 import type { ModelProfile } from '@/core/types';
 
@@ -49,7 +53,51 @@ function sseResponse(events: string[]): Response {
   );
 }
 
+describe('X native posting', () => {
+  it('discards old posting preferences without losing manual writing settings', () => {
+    const legacy = { ...normalizeSettings().xComposer, interceptSend: true, keepOriginal: true, replyLang: 'follow', showNotes: false };
+    const current = normalizeSettings({ xComposer: legacy }).xComposer;
+    expect(current).toEqual({ ...normalizeSettings({}).xComposer, showNotes: false });
+    expect(createTranslator('zh-CN')('restoreOrig')).toBe('恢复原文');
+  });
+
+  it('reserves both posting shortcuts even under a conflicting custom binding', () => {
+    vi.stubGlobal('location', { hostname: 'x.com' });
+    try {
+      for (const meta of [true, false]) {
+        const event = { code: 'Enter', key: 'Enter', metaKey: meta, ctrlKey: !meta, altKey: false, shiftKey: false } as KeyboardEvent;
+        expect(matchesShortcut(event, { code: 'Enter', ctrl: !meta, meta, alt: false, shift: false })).toBe(false);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('Paraline core URL & profile resolution', () => {
+  it('uses the verified RootFlowAI model and isolates credentials by origin', () => {
+    const profile = normalizeProfile({ provider: 'rootflowai' });
+    expect(profile).toMatchObject({ apiType: 'openai', model: 'deepseek-v4.1-flash', apiKey: '' });
+    expect(normalizeOpenAIUrl(profile.base)).toBe('https://us.rootflowai.com/v1/chat/completions');
+    expect(sameEndpointOrigin(profile.base, `${profile.base}/`)).toBe(true);
+    expect(sameEndpointOrigin(profile.base, 'https://api.deepseek.com')).toBe(false);
+    expect(sameEndpointOrigin(profile.base, 'http://us.rootflowai.com/v1')).toBe(false);
+  });
+
+  it('does not resubmit an ambiguous failure or an error inside an SSE response', async () => {
+    const profile = normalizeProfile({ provider: 'rootflowai' });
+    const request = vi.fn().mockRejectedValueOnce(new Error('Network disconnected'))
+      .mockResolvedValueOnce(sseResponse(['data: {"error":{"message":"stream interrupted"}}\n\n']));
+    vi.stubGlobal('fetch', request);
+    try {
+      const translate = () => streamBatchTranslate(profile, [{ id: 1, text: 'Paper' }], {
+        domain: 'pdf', targetLang: 'zh-CN', onItem: () => {},
+      });
+      await expect(translate()).rejects.toThrow('Network disconnected');
+      await expect(translate()).rejects.toThrow('stream interrupted');
+      expect(request).toHaveBeenCalledTimes(2);
+    } finally { vi.unstubAllGlobals(); }
+  });
   it('normalizes OpenAI and Anthropic endpoints cleanly', () => {
     expect(normalizeOpenAIUrl('https://openrouter.ai/api/v1/')).toBe('https://openrouter.ai/api/v1/chat/completions');
     expect(normalizeOpenAIUrl('https://api.openai.com/v1/chat/completions')).toBe(
@@ -435,5 +483,43 @@ describe('Paraline streaming LLM calls', () => {
         'zh-CN',
       ),
     ).toBe(true);
+  });
+
+  it('reorders X composer media items cleanly and recognizes localized remove button labels', () => {
+    const orig = ['a', 'b', 'c', 'd'];
+    expect(reorderItems(orig, 3, 0)).toEqual(['d', 'a', 'b', 'c']);
+    expect(reorderItems(orig, 0, 2)).toEqual(['b', 'c', 'a', 'd']);
+    expect(reorderItems(orig, 1, 1)).toEqual(['a', 'b', 'c', 'd']);
+    expect(reorderItems(orig, -1, 2)).toEqual(['a', 'b', 'c', 'd']);
+    expect(orig).toEqual(['a', 'b', 'c', 'd']);
+
+    expect(hasOrderChanged(['a', 'b', 'c'], ['a', 'b', 'c'])).toBe(false);
+    expect(hasOrderChanged(['a', 'b', 'c'], ['b', 'a', 'c'])).toBe(true);
+
+    expect(isRemoveButtonLabel('Remove media')).toBe(true);
+    expect(isRemoveButtonLabel('移除媒体')).toBe(true);
+    expect(isRemoveButtonLabel('移除媒體')).toBe(true);
+    expect(isRemoveButtonLabel('メディアを削除')).toBe(true);
+    expect(isRemoveButtonLabel('미디어 제거')).toBe(true);
+    expect(isRemoveButtonLabel('Edit')).toBe(false);
+    expect(isRemoveButtonLabel('Add description')).toBe(false);
+
+    // X 2x2 column-major DOM order (TL, BL, TR, BR) -> visual reading order (TL, TR, BL, BR)
+    expect(
+      sortIndicesByVisualOrder([
+        { top: 100, left: 0 },   // 0: TL
+        { top: 260, left: 0 },   // 1: BL
+        { top: 100, left: 260 }, // 2: TR
+        { top: 260, left: 260 }, // 3: BR
+      ]),
+    ).toEqual([0, 2, 1, 3]);
+    // X 3-photo layout (Big Left, TR, BR)
+    expect(
+      sortIndicesByVisualOrder([
+        { top: 100, left: 0 },   // 0: Big Left
+        { top: 100, left: 260 }, // 1: TR
+        { top: 260, left: 260 }, // 2: BR
+      ]),
+    ).toEqual([0, 1, 2]);
   });
 });

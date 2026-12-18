@@ -4,7 +4,7 @@ import type { ShortcutBinding, ShortcutsConfig } from './shortcuts';
 
 export type { ShortcutBinding, ShortcutsConfig, TargetLang, UiLang };
 
-export type ProviderId = 'claude' | 'openai' | 'gemini' | 'deepseek' | 'openrouter' | 'custom';
+export type ProviderId = 'claude' | 'openai' | 'gemini' | 'deepseek' | 'rootflowai' | 'openrouter' | 'custom';
 export type ApiType = 'anthropic' | 'openai' | 'gemini';
 export type TranslationDomain = 'web' | 'subtitle' | 'pdf';
 export type SceneKey = 'web' | 'video' | 'pdf' | 'xCompose';
@@ -79,10 +79,8 @@ export interface VideoSettings {
 export interface XComposerSettings {
   enabled: boolean;
   tweetTranslateButton: boolean;
-  interceptSend: boolean;
+  mediaReorder: boolean;
   showNotes: boolean;
-  keepOriginal: boolean;
-  replyLang: 'follow' | 'always-target';
   composeTargetLang: TargetLang;
   noteLang: TargetLang;
   directions: ComposeDirection[];

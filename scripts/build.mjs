@@ -1,7 +1,7 @@
 import { build } from 'vite';
 import preact from '@preact/preset-vite';
 import tailwindcss from '@tailwindcss/vite';
-import { copyFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 const ROOT = resolve(import.meta.dirname, '..');
@@ -108,10 +108,22 @@ async function main() {
   const pdfWorkerSrc = resolve(ROOT, 'node_modules/pdfjs-dist/build/pdf.worker.min.mjs');
   if (existsSync(pdfWorkerSrc)) {
     copyFileSync(pdfWorkerSrc, resolve(DIST, 'pdf.worker.min.mjs'));
+    for (const asset of ['cmaps', 'standard_fonts', 'wasm', 'LICENSE']) {
+      cpSync(resolve(ROOT, 'node_modules/pdfjs-dist', asset), resolve(DIST, 'pdfjs', asset), {
+        recursive: true,
+        filter: source => !source.endsWith('.wasm') && !source.endsWith('quickjs-eval.js'),
+      });
+    }
   } else {
     console.warn('Warning: pdf.worker.min.mjs not found in node_modules/pdfjs-dist/build/');
   }
 
+  mkdirSync(resolve(DIST, 'licenses'), { recursive: true });
+  for (const name of ['@noble/hashes', 'dompurify', 'idb', 'katex', 'lucide-preact', 'marked', 'preact']) {
+    const source = resolve(ROOT, 'node_modules', name, name === 'marked' ? 'LICENSE.md' : 'LICENSE');
+    copyFileSync(source, resolve(DIST, 'licenses', `${name.replace('/', '-')}.txt`));
+  }
+  copyFileSync(resolve(ROOT, 'LICENSE'), resolve(DIST, 'LICENSE'));
   console.log('✓ Paraline build complete → dist/');
 }
 

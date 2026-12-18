@@ -82,6 +82,7 @@ export function formatShortcut(binding: ShortcutBinding | null | undefined, mac 
 
 export function matchesShortcut(e: KeyboardEvent, binding: ShortcutBinding | null | undefined): boolean {
   if (!binding || !binding.code || e.isComposing) return false;
+  if ((e.metaKey || e.ctrlKey) && (e.key === 'Enter' || e.code === 'NumpadEnter') && /^(?:www\.)?(?:x|twitter)\.com$/i.test(globalThis.location?.hostname)) return false;
   return (
     e.code === binding.code &&
     e.altKey === binding.alt &&

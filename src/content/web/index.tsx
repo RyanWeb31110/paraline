@@ -3,6 +3,8 @@ import { formatShortcut, matchesShortcut } from '@/core/shortcuts';
 import { isHostAllowedForComposeHint, loadSettings, onSettingsChanged, patchSettings } from '@/core/storage';
 import type { AppSettings, BilingualStyle, DisplayMode, TranslateScope } from '@/core/types';
 import { FLOATING_WIDGET_CSS, FloatingWidget } from './FloatingWidget';
+import { installPaperButtons } from './paper-links';
+import { paperUrl } from '@/core/paper-links';
 import { UNIVERSAL_COMPOSER_CSS, UniversalComposer } from './UniversalComposer';
 import { type HoverOriginalInfo, type WebEffectivePrefs, WebPageTranslator } from './translator';
 
@@ -15,6 +17,7 @@ declare global {
 (async () => {
   if (window.__paralineWebLoaded) return;
   window.__paralineWebLoaded = true;
+  installPaperButtons();
 
   let settings: AppSettings = await loadSettings();
   let composeOpenSignal = 0;
@@ -140,7 +143,7 @@ declare global {
             composeOpenSignal++;
             rerender();
           }}
-          onOpenPdf={() => void chrome.runtime.sendMessage({ type: 'openPdfViewer' })}
+          onOpenPdf={() => void chrome.runtime.sendMessage({ type: 'openPdfViewer', url: paperUrl(location.href) })}
           onOpenOptions={() => void chrome.runtime.sendMessage({ type: 'openOptions' })}
         />
         <UniversalComposer

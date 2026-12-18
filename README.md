@@ -69,7 +69,7 @@ Most translation extensions only help you **read**, lock modern AI models behind
 - **One-Click Post, Preview Card & Bio Translation**: Subtle button under foreign-language posts, embedded X Article preview cards (linked single-batch translation with the parent post, or standalone button when there is no foreign lead-in text), profile bios, and sidebar user cards. Streams a Light/Dim/Dark-adaptive card with **Hide Original**, Copy, Retry, and Collapse.
 - **X Articles (Long-Form) Progressive Translation**: Frosted-glass sticky progress bar (`Scroll translate (8/36)`), scroll-on-demand 1-screen preload, Pause/Resume, Hide Original toggle, and one-click Restore.
 - **Instant Auto-Restore**: Revisiting previously translated posts, cards, or articles auto-expands from local cache at **0 tokens**.
-- **5-Style Native Post Composer**: Deep Draft.js bridge, weighted 280-char counter, custom Shadow-DOM dropdowns, optional send interception, and same-language reply matching.
+- **5-Style Native Post Composer**: Generate only via the writing button or shortcut. Select a variant to insert it, or Restore Original to undo. Native Post, Reply and `Cmd/Ctrl + Enter` use the current draft without interception or automated posting.
 
 ### 3. Site-Aware 5-Style Multilingual Writer (`⌥E` / `Alt+E`, 20+ Languages)
 - Draft in **any language** and stream **5 genuinely distinct native-level versions** in any of 20 global languages (English, Simplified/Traditional Chinese, Japanese, Korean, Spanish, French, German, Portuguese, Russian, Italian, Arabic, Hindi, Thai, Vietnamese, Indonesian, Turkish, Polish, Dutch, Ukrainian).
@@ -78,7 +78,11 @@ Most translation extensions only help you **read**, lock modern AI models behind
 
 ### 4. YouTube / Bilibili Subtitles & Built-in PDF Bilingual Reader
 - **Video Bilingual Subtitles**: `MAIN`-world subtitle interceptor for YouTube (`timedtext`) and Bilibili (`bcc`) with fullscreen-safe bilingual overlay, playback-window prefetching, and local caching.
-- **PDF.js Split-Pane Reader**: Drag-and-drop local PDFs or paste online URLs (e.g. arXiv papers) with two-column academic reading order, vertical watermark filtering, fast chunked streaming, auto-restored local cache, and Markdown export.
+- **Paraline Paper**: Open PDFs from arXiv, Google Scholar or OpenReview, drop files into the library or paste a URL. Switch between single-page and continuous reading, follow linked passages, translate one page or the whole paper, and export bilingual Markdown. Pause finishes the current batch. With caching enabled, reopen the same paper, language and model to resume explicitly. Clearing a job leaves the paragraph cache intact.
+- **Paper assistant**: On demand, summarize, translate selections, explain and ask questions with clickable `[page:paragraph]` citations. The reader indexes selectable text locally and selects excerpts for long papers (about 48,000 characters of paper context). Select a region to ask about an image or extract LaTeX and Markdown tables using a vision-capable PDF model.
+- **Local library**: PDFs, progress, highlights, comments, summaries, chat and Markdown notes are saved on this device. Formula previews work offline. Chat remains visible across language changes; follow-ups use history from the same model profile and language. Concurrent note edits retain another copy for merging. Back up before uninstalling.
+- **Manual sync**: WebDAV synchronizes PDFs, metadata, progress, highlights and the main note. Missing remote files are re-uploaded. Use an existing HTTPS folder supporting strong ETags and conditional writes. Merge local note conflicts before syncing. Zotero personal library ID and API key allow importing stored PDFs and highlights or uploading a selected paper, exchanging highlights and exporting notes. No remote items are deleted. Sync credentials last while the panel is open or, optionally, for the browser session.
+- **RootFlowAI**: Add a profile, select RootFlowAI (`https://us.rootflowai.com/v1`, `deepseek-v4.1-flash`), enter your key, detect models to grant site access and route PDF or X composition to the new profile. Disable Google fallback for strict provider isolation.
 
 ### 5. Native Protocols, Per-Scene Routing & Per-Channel LRU Cache
 - **Native Protocols**: Google Gemini (`generateContent` / `streamGenerateContent` with thought filtering), Anthropic Claude (`messages`), OpenAI, DeepSeek, OpenRouter, custom relays, and keyless localhost Ollama.
@@ -96,7 +100,7 @@ Most translation extensions only help you **read**, lock modern AI models behind
 - **Microsoft Edge**: [Install from Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/paraline-%E2%80%94-ai-%E5%8F%8C%E8%AF%AD%E8%AF%BB%E5%86%99/miiboaknpbggiapgejeephfimopekmfk)
 
 ### Option 2: Download Release Zip
-1. Download the latest `paraline-v0.1.1.zip` from [GitHub Releases](https://github.com/RyanWeb31110/paraline/releases/latest) and unzip it.
+1. Download the latest extension ZIP from [GitHub Releases](https://github.com/RyanWeb31110/paraline/releases/latest) and unzip it.
 2. Open `chrome://extensions` (or `edge://extensions`) and enable **Developer mode**.
 3. Click **Load unpacked** and select the unzipped folder.
 
@@ -107,7 +111,8 @@ git clone https://github.com/RyanWeb31110/paraline.git
 cd paraline
 pnpm install
 pnpm run build     # Output unpacked extension to dist/
-pnpm run zip       # Package release/paraline-v0.1.1.zip
+pnpm run zip       # Package release/paraline-v0.3.1.zip
+pnpm test:extension # Playwright Chromium or CHROMIUM_PATH pointing to Chrome for Testing
 pnpm run test      # Run unit tests
 ```
 

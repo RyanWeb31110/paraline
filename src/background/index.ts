@@ -12,6 +12,7 @@ import {
 } from '@/core/cache';
 import { COMPOSE_PRESETS } from '@/core/compose-presets';
 import { isSupportedLang } from '@/core/languages';
+import { paperUrl } from '@/core/paper-links';
 import { discoverEndpoint, googleTranslate, pingProfile, streamBatchTranslate, streamComposeVariants } from '@/core/llm';
 import { isProfileReady, normalizeProfile } from '@/core/providers';
 import { loadSettings, patchSettings, resolveSceneProfile } from '@/core/storage';
@@ -45,10 +46,9 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   if (info.menuItemId === 'paraline-toggle-web' && tab?.id) {
     chrome.tabs.sendMessage(tab.id, { type: 'paraline:toggle-web' }).catch(() => {});
   } else if (info.menuItemId === 'paraline-open-pdf') {
-    const candidate = info.linkUrl || info.pageUrl || '';
-    const isPdf = /\.pdf(\?|#|$)/i.test(candidate);
+    const candidate = paperUrl(info.linkUrl || info.pageUrl || '');
     const url = chrome.runtime.getURL(
-      isPdf ? `pdf-viewer.html?url=${encodeURIComponent(candidate)}` : 'pdf-viewer.html',
+      candidate ? `pdf-viewer.html?url=${encodeURIComponent(candidate)}` : 'pdf-viewer.html',
     );
     chrome.tabs.create({ url });
   }
@@ -247,7 +247,12 @@ async function handleMessage(msg: Record<string, unknown>) {
   }
 
   if (msg.type === 'openPdfViewer') {
-    const pdfUrl = msg.url ? `?url=${encodeURIComponent(String(msg.url))}` : '';
+    const source = paperUrl(String(msg.url || ''), true);
+    const params = new URLSearchParams();
+    if (source) params.set('url', source);
+    if (source && typeof msg.title === 'string') params.set('title', msg.title.slice(0, 512));
+    if (source && typeof msg.author === 'string') params.set('author', msg.author.slice(0, 1024));
+    const pdfUrl = source ? `?${params}` : '';
     await chrome.tabs.create({ url: chrome.runtime.getURL(`pdf-viewer.html${pdfUrl}`) });
     return { ok: true };
   }
@@ -289,7 +294,10 @@ chrome.runtime.onConnect.addListener((port) => {
       const domain: TranslationDomain = msg.domain === 'subtitle' || msg.domain === 'pdf' ? msg.domain : 'web';
       const scene: SceneKey = domain === 'subtitle' ? 'video' : domain === 'pdf' ? 'pdf' : 'web';
       const items: BatchTranslateItem[] = Array.isArray(msg.items) ? msg.items : [];
+      const ac = new AbortController();
+      controllers.set(req, ac);
       const settings = await loadSettings();
+      if (ac.signal.aborted) return;
       const targetLang: TargetLang = (msg.targetLang as TargetLang) || settings.targetLang;
       const profile = resolveSceneProfile(settings, scene, msg.profileId);
 
@@ -316,6 +324,7 @@ chrome.runtime.onConnect.addListener((port) => {
         settings.cacheEnabled && !skipCache
           ? await getCachedBatch([...keyById.values()])
           : new Map<string, string>();
+      if (ac.signal.aborted) return;
 
       const uncached: BatchTranslateItem[] = [];
       let cacheHitCount = 0;
@@ -338,6 +347,7 @@ chrome.runtime.onConnect.addListener((port) => {
       }
 
       if (uncached.length === 0) {
+        controllers.delete(req);
         post({ type: 'done', engine: engineName, cached: true });
         return;
       }
@@ -358,8 +368,6 @@ chrome.runtime.onConnect.addListener((port) => {
         }
       }
 
-      const ac = new AbortController();
-      controllers.set(req, ac);
       let streamError = '';
 
       if (profile) {
@@ -404,8 +412,12 @@ chrome.runtime.onConnect.addListener((port) => {
         await Promise.all(
           missingUnique.map(async (rep) => {
             try {
-              const g = await googleTranslate(rep.text, targetLang);
+              const g = await googleTranslate(rep.text, targetLang, ac.signal);
               if (g) {
+                if (settings.cacheEnabled && !profile) {
+                  const key = keyById.get(rep.id);
+                  if (key) await setCached(key, g, { engine: 'Google Translate', sourceLen: rep.text.length }).catch(() => {});
+                }
                 for (const id of dupIdsByRep.get(rep.id) || [rep.id]) {
                   if (!sent.has(id)) {
                     sent.add(id);

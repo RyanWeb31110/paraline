@@ -18,6 +18,7 @@ import {
   isLocalEndpoint,
   isProfileReady,
   normalizeProfile,
+  sameEndpointOrigin,
 } from '@/core/providers';
 import {
   DEFAULT_SHORTCUTS,
@@ -166,11 +167,7 @@ export function OptionsApp() {
         const models = Array.isArray(res.models) ? res.models : [];
         setDetectedModels((prev) => ({ ...prev, [profile.id]: models }));
         const nextProto = res.apiType;
-        // If the channel returned real models and current model isn't in that list, auto-select the first available model
-        const nextModel =
-          models.length > 0 && (!profile.model.trim() || !models.includes(profile.model.trim()))
-            ? models[0]
-            : profile.model;
+        const nextModel = profile.model.trim() || models[0] || '';
 
         if (nextProto !== profile.apiType || nextModel !== profile.model) {
           updateProfile(profile.id, { apiType: nextProto, model: nextModel });
@@ -448,11 +445,15 @@ export function OptionsApp() {
                               onChange={(e) => {
                                 const provider = (e.target as HTMLSelectElement).value as ProviderId;
                                 const preset = PROVIDERS[provider];
+                                const base = preset.base || editingProfile.base;
                                 setShowProtoOverride(false);
+                                setDetectedModels(previous => ({ ...previous, [editingProfile.id]: [] }));
                                 updateProfile(editingProfile.id, {
                                   provider,
                                   apiType: preset.apiType,
-                                  base: preset.base || editingProfile.base,
+                                  base,
+                                  apiKey: sameEndpointOrigin(base, editingProfile.base) ? editingProfile.apiKey : '',
+                                  label: provider === 'rootflowai' ? `${preset.name} · ${preset.model}` : editingProfile.label,
                                   model: preset.model || editingProfile.model,
                                 });
                               }}
@@ -488,9 +489,11 @@ export function OptionsApp() {
                             class="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-mono"
                             onInput={(e) => {
                               const nextBase = (e.target as HTMLInputElement).value;
+                              const apiKey = sameEndpointOrigin(nextBase, editingProfile.base) ? editingProfile.apiKey : '';
                               updateProfile(editingProfile.id, {
                                 base: nextBase,
-                                apiType: inferApiType(nextBase, editingProfile.apiKey),
+                                apiKey,
+                                apiType: inferApiType(nextBase, apiKey),
                               });
                             }}
                           />
@@ -866,6 +869,24 @@ export function OptionsApp() {
                             xComposer: {
                               ...settings.xComposer,
                               tweetTranslateButton: !settings.xComposer.tweetTranslateButton,
+                            },
+                          })
+                        }
+                      />
+                    </label>
+
+                    <label class="flex items-center justify-between text-sm cursor-pointer">
+                      <span>{t('enableXMediaReorder')}</span>
+                      <input
+                        type="checkbox"
+                        class="accent-indigo-600 w-4 h-4"
+                        checked={settings.xComposer.mediaReorder}
+                        onChange={() =>
+                          void commit({
+                            ...settings,
+                            xComposer: {
+                              ...settings.xComposer,
+                              mediaReorder: !settings.xComposer.mediaReorder,
                             },
                           })
                         }
@@ -1293,21 +1314,6 @@ export function OptionsApp() {
                   </label>
 
                   <label class="flex items-center justify-between text-sm cursor-pointer">
-                    <span>{t('enableInterceptSend')}</span>
-                    <input
-                      type="checkbox"
-                      class="accent-indigo-600 w-4 h-4"
-                      checked={settings.xComposer.interceptSend}
-                      onChange={() =>
-                        void commit({
-                          ...settings,
-                          xComposer: { ...settings.xComposer, interceptSend: !settings.xComposer.interceptSend },
-                        })
-                      }
-                    />
-                  </label>
-
-                  <label class="flex items-center justify-between text-sm cursor-pointer">
                     <span>{t('enableShowNotes')}</span>
                     <input
                       type="checkbox"
@@ -1322,25 +1328,6 @@ export function OptionsApp() {
                     />
                   </label>
 
-                  <div class="flex items-center justify-between text-sm">
-                    <span>{t('replyRuleLabel')}</span>
-                    <select
-                      class="text-xs px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50"
-                      value={settings.xComposer.replyLang}
-                      onChange={(e) =>
-                        void commit({
-                          ...settings,
-                          xComposer: {
-                            ...settings.xComposer,
-                            replyLang: (e.target as HTMLSelectElement).value as 'follow' | 'always-target',
-                          },
-                        })
-                      }
-                    >
-                      <option value="follow">{t('replyRuleFollow')}</option>
-                      <option value="always-target">{t('replyRuleAlways')}</option>
-                    </select>
-                  </div>
                 </div>
 
                 {/* Selected Preset 5 Directions Customizer */}

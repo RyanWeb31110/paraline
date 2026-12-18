@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { COMPOSE_PRESETS, detectPresetForHost } from '@/core/compose-presets';
+import { paperUrl } from '@/core/paper-links';
 import {
   UI_LANG_OPTIONS,
   createTranslator,
@@ -25,6 +26,7 @@ export function PopupApp() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const [pageActive, setPageActive] = useState(false);
   const [hostname, setHostname] = useState('');
+  const [pdf, setPdf] = useState<string>();
   const [tabId, setTabId] = useState<number | null>(null);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const langMenuRef = useRef<HTMLDivElement | null>(null);
@@ -38,6 +40,7 @@ export function PopupApp() {
       if (!tab?.id) return;
       setTabId(tab.id);
       if (tab.url) {
+        setPdf(paperUrl(tab.url));
         try {
           setHostname(new URL(tab.url).hostname);
         } catch {}
@@ -278,10 +281,10 @@ export function PopupApp() {
         <button
           type="button"
           class="rounded-xl border border-slate-200 bg-white hover:border-indigo-400 p-2.5 text-left transition cursor-pointer"
-          onClick={() => void chrome.runtime.sendMessage({ type: 'openPdfViewer' })}
+          onClick={() => void chrome.runtime.sendMessage({ type: 'openPdfViewer', url: pdf })}
         >
           <div class="text-xs font-semibold text-slate-800">{t('pdfReaderTitle')}</div>
-          <div class="text-[11px] text-slate-500 mt-0.5">{t('pdfReaderDesc')}</div>
+          <div class="text-[11px] text-slate-500 mt-0.5">{pdf ? hostname : t('pdfReaderDesc')}</div>
         </button>
 
         <button

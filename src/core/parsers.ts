@@ -228,7 +228,7 @@ export function isLikelyTargetLang(text: string, targetLang: TargetLang): boolea
 
 /**
  * Determines whether a user's draft in an input box should trigger the floating
- * "✦ 5选写作" hint pill or X send interception for the chosen `composeTargetLang`.
+ * "✦ 5选写作" hint pill for the chosen `composeTargetLang`.
  */
 export function shouldAutoSuggestCompose(text: string, composeTargetLang: TargetLang): boolean {
   const trimmed = text.trim();

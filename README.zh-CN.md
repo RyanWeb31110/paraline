@@ -69,7 +69,7 @@
 - **单条推文、文章预览卡片 & 简介一键翻译**：仅在外语推文、嵌入的 X 文章预览卡片（点上方推文时同批次联动翻译，无英文导语时独立挂按钮）、个人简介与右侧「相关人士」下方显示轻量按钮；展开流式译文卡，支持 **「只看译文 / 显示原文」**、复制、重译、收起，自动适配浅色 / 暗蓝 / 纯黑 3 套主题。
 - **X 长文（Articles）逐段渐进翻译**：顶部毛玻璃**吸顶进度栏**（实时显示 `随滚翻译 (8/36)`），随滚动按需预加载下一屏，支持随时 **暂停 / 继续**、**只看译文** 与 **还原原文**。
 - **重访自动秒展开**：刷新或重访看过的推文/卡片/长文，命中本地缓存即 **0 Token 瞬间展开**（带 `⚡ 已缓存` 标识）。
-- **推文 5 选母语写作**：工具栏按钮 + Draft.js 无损回填 + 280 加权字数统计 + 自绘防抖下拉菜单 + 同语种回复自动跟随。
+- **推文 5 选母语写作**：通过写作按钮或快捷键主动生成。选中候选后可「恢复原文」，只修改输入框。X 原生发布、回复及 `⌘/Ctrl + Enter` 始终直接使用当前草稿，不触发写作或代发。
 
 ### 3. 全网 20 语种「5 选母语写作」（`⌥E` / `Alt+E`）
 - 任意语言输入草稿，并行流式生成 **20 种目标语言** 的 5 种地道母语表达，支持一句话微调重译与一键填入输入框。
@@ -78,7 +78,11 @@
 
 ### 4. YouTube / B站双语字幕 & 内置 PDF 双语阅读器
 - **视频双语字幕**：支持 YouTube 与 Bilibili 字幕轨实时双语叠层，按播放进度窗口预取、兼容全屏与本地缓存。
-- **内置 PDF.js 双语阅读器**：支持拖拽本地 PDF 或粘贴在线链接（如 arXiv 论文），支持**双栏学术论文分栏阅读顺序**、自动过滤侧边旋转水印、小批次并发流式输出、翻页自动恢复缓存与 Markdown 导出。
+- **Paraline Paper**：在 arXiv、Google Scholar、OpenReview 等站点点击 `Paraline PDF`，或在文献库拖入文件、粘贴链接。支持单页与连续阅读、段落联动、原文定位、目录、翻译当前页或全文。全文按页顺序处理，暂停会等当前批次结束，完成后可导出整篇双语 Markdown。开启缓存后，可在重新打开时选择相同语言和模型继续任务；不会自动续费调用。清除全文进度不会清除段落缓存。
+- **论文助手**：使用设置中的 PDF 模型，按需生成概览、划选翻译或解释、结合全文提问，点击 `[页码:段落]` 定位原文。长文在本地检索、节选，最多约 48,000 字符的论文上下文；扫描件可框选局部。框选提问、公式转 LaTeX 和表格转 Markdown 需要支持图片的模型。仅阅读不调用模型。
+- **本地文献库**：按内容去重，自动保存 PDF、页码、高亮、批注、概览、问答和 Markdown 笔记。换语言后仍可查阅对话，同一模型配置与目标语言下可继续追问。多标签同时改笔记时，笔记页会保留另一版供合并。公式支持离线排版。支持文件夹、标签、星标和搜索。卸载前请备份。
+- **手动同步**：从文献库进入「同步」。WebDAV 填写已有的 HTTPS 文件夹和应用密码，双向同步 PDF、书目、阅读进度、批注和主笔记，补传远端缺失的 PDF；远端更新需要强 ETag 和条件写入。仅本机的冲突副本需先合并才能同步。本机移除不会删除远端文件，再次同步可恢复。Zotero 填个人库数字 ID 和有相应权限的 API Key，可导入存储在 Zotero 的 PDF 及高亮，或选择本机文献上传 PDF、交换高亮和导出笔记。同步凭据默认仅在面板打开期间保留，勾选记忆后在本次浏览器会话中有效。
+- **RootFlowAI**：设置中新增模型配置，选择 `RootFlowAI` 预设，默认地址 `https://us.rootflowai.com/v1`、模型 `deepseek-v4.1-flash`。填入自己的 Key，点检测模型授予站点权限，再在场景路由中选择 PDF 或 X 写作模型。若只允许指定服务处理论文，请关闭 Google 翻译兜底。
 
 ### 5. 原生协议自动探测 & 零浪费本地缓存
 - 原生支持 **Gemini**（自动过滤思考片段 + 翻译场景关闭多余思考延迟）、**Anthropic Claude**、**OpenAI**、**DeepSeek**、**OpenRouter**、自定义中转与本机 **Ollama**。
@@ -95,7 +99,7 @@
 - **Microsoft Edge**：[前往 Microsoft Edge 扩展商店安装](https://microsoftedge.microsoft.com/addons/detail/paraline-%E2%80%94-ai-%E5%8F%8C%E8%AF%AD%E8%AF%BB%E5%86%99/miiboaknpbggiapgejeephfimopekmfk)
 
 ### 方式 2：直接下载 Release 压缩包
-1. 前往 [GitHub Releases](https://github.com/RyanWeb31110/paraline/releases/latest) 下载最新 `paraline-v0.1.1.zip` 并解压。
+1. 前往 [GitHub Releases](https://github.com/RyanWeb31110/paraline/releases/latest) 下载最新扩展 ZIP 包并解压。
 2. 打开 `chrome://extensions`（或 `edge://extensions`），开启右上角 **开发者模式**。
 3. 点击 **加载已解压的扩展程序**，选择解压后的目录即可。
 
@@ -106,8 +110,9 @@ git clone https://github.com/RyanWeb31110/paraline.git
 cd paraline
 pnpm install
 pnpm run build     # 构建扩展到 dist/
-pnpm run zip       # 打包商店上传包 release/paraline-v0.1.1.zip
+pnpm run zip       # 打包商店上传包 release/paraline-v0.3.1.zip
 pnpm run test      # 运行单元测试
+pnpm test:extension # 用 Playwright Chromium 或通过 CHROMIUM_PATH 指定 Chrome for Testing
 ```
 
 ---

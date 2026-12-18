@@ -118,10 +118,8 @@ export function getDefaultSettings(): AppSettings {
     xComposer: {
       enabled: true,
       tweetTranslateButton: true,
-      interceptSend: true,
+      mediaReorder: true,
       showNotes: true,
-      keepOriginal: false,
-      replyLang: 'follow',
       composeTargetLang: 'en',
       noteLang: 'zh-CN',
       directions: DEFAULT_DIRECTIONS.map((d) => ({ ...d })),
@@ -140,10 +138,6 @@ export function normalizeSettings(raw?: Partial<AppSettings> | null): AppSetting
   const activeProfileId = profiles.some((p) => p.id === raw.activeProfileId)
     ? (raw.activeProfileId as string)
     : profiles[0].id;
-
-  const rawReplyLang = (raw.xComposer as { replyLang?: string } | undefined)?.replyLang;
-  const replyLang: 'follow' | 'always-target' =
-    rawReplyLang === 'always-target' || rawReplyLang === 'always-en' ? 'always-target' : 'follow';
 
   const uiLang: UiLang =
     typeof raw.uiLang === 'string' && VALID_UI_LANGS.has(raw.uiLang as UiLang) ? (raw.uiLang as UiLang) : def.uiLang;
@@ -237,9 +231,10 @@ export function normalizeSettings(raw?: Partial<AppSettings> | null): AppSetting
       ...(raw.video || {}),
     },
     xComposer: {
-      ...def.xComposer,
-      ...(raw.xComposer || {}),
-      replyLang,
+      enabled: raw.xComposer?.enabled ?? def.xComposer.enabled,
+      tweetTranslateButton: raw.xComposer?.tweetTranslateButton ?? def.xComposer.tweetTranslateButton,
+      mediaReorder: raw.xComposer?.mediaReorder ?? def.xComposer.mediaReorder,
+      showNotes: raw.xComposer?.showNotes ?? def.xComposer.showNotes,
       composeTargetLang: isSupportedLang(raw.xComposer?.composeTargetLang)
         ? raw.xComposer!.composeTargetLang
         : def.xComposer.composeTargetLang,
