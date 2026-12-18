@@ -27,6 +27,7 @@ const PRIMARY_SELECTOR = [
   'time',
   'summary',
   '[data-testid="tweetText"]',
+  'article div[lang][dir="auto"]',
   '[data-testid="UserDescription"]',
   '[data-testid="twitter-article-title"]',
   '[data-testid="longformRichTextComponent"] [data-block="true"]',
@@ -124,7 +125,7 @@ function hasDirectText(el: HTMLElement): boolean {
 }
 
 function hasNestedBlock(el: HTMLElement): boolean {
-  if (el.matches('[data-testid="tweetText"]')) return false;
+  if (el.matches('[data-testid="tweetText"], article div[lang][dir="auto"]')) return false;
   return Boolean(
     el.querySelector('p, blockquote, h1, h2, h3, h4, h5, h6, ul, ol, article, section, table, pre'),
   );

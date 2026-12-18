@@ -2,12 +2,16 @@ import { render } from 'preact';
 import { createTranslator } from '@/core/i18n';
 import type { AppSettings, UiLang } from '@/core/types';
 import type { XTheme } from './TweetTranslator';
+import {
+  FILE_INPUT_SEL,
+  findAllComposers,
+  findAttachmentsContainer,
+  findComposerForNode,
+  isComposerAttachmentImage,
+} from './xDom';
 
 const ATTACHMENTS_SEL = '[data-testid="attachments"]';
-const FILE_INPUT_SEL = 'input[data-testid="fileInput"], input[type="file"][accept*="image"]';
 const VIDEO_SEL = 'video, [data-testid="videoComponent"], [data-testid="videoPlayer"]';
-const EDITOR_SEL = '[data-testid^="tweetTextarea_"][contenteditable="true"]';
-const SEND_SEL = '[data-testid="tweetButton"], [data-testid="tweetButtonInline"]';
 
 export function reorderItems<T>(list: readonly T[], fromIdx: number, toIdx: number): T[] {
   if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= list.length || toIdx >= list.length) {
@@ -73,27 +77,18 @@ interface ComposerMediaState {
 
 function findMediaScope(node: Element | null): HTMLElement | null {
   if (!node) return null;
+  const comp = findComposerForNode(node);
+  if (comp) return comp;
+  // Classic fallback when attachments appear before send button settles
   let cur: HTMLElement | null = node as HTMLElement;
-  let fallback: HTMLElement | null = null;
   for (let i = 0; cur && i < 16; i++, cur = cur.parentElement) {
-    const hasInput = Boolean(cur.querySelector(FILE_INPUT_SEL));
-    const hasAttachments = Boolean(cur.querySelector(ATTACHMENTS_SEL));
-    const hasEditor = Boolean(cur.querySelector(EDITOR_SEL));
-    if (hasInput && (hasAttachments || hasEditor)) return cur;
-    if (!fallback && hasEditor && cur.querySelector(SEND_SEL)) fallback = cur;
+    if (cur.querySelector(FILE_INPUT_SEL) && cur.querySelector(ATTACHMENTS_SEL)) return cur;
   }
-  return fallback;
+  return null;
 }
 
-function isAttachmentImage(img: HTMLImageElement): boolean {
-  const src = img.getAttribute('src') || img.currentSrc || '';
-  if (!src) return false;
-  if (/twimg\.com\/emoji/i.test(src)) return false;
-  if (src.startsWith('blob:') || src.startsWith('data:image/') || /pbs\.twimg\.com\/media/i.test(src)) {
-    return true;
-  }
-  const r = img.getBoundingClientRect();
-  return r.width >= 48 && r.height >= 48;
+function isNonRemoveTileLabel(label: string): boolean {
+  return /retry|重試|重试|再試行|edit|編輯|编辑|編集/i.test(String(label || ''));
 }
 
 function findRemoveButtonForImage(img: HTMLImageElement, attachmentsEl: HTMLElement, allImgs: HTMLImageElement[]): HTMLButtonElement | null {
@@ -111,18 +106,26 @@ function findRemoveButtonForImage(img: HTMLImageElement, attachmentsEl: HTMLElem
     if (byLabel) return byLabel;
   }
 
-  // Locale-agnostic fallback: icon-only button (no visible text, has SVG) inside this single-image tile
+  // Locale-agnostic fallback: last icon-only button (not Retry/Edit) inside this single-image tile
   if (bestTile) {
     const btns = [...bestTile.querySelectorAll<HTMLButtonElement>('button')];
-    const iconOnly = btns.find((b) => !b.textContent?.trim() && Boolean(b.querySelector('svg')));
-    if (iconOnly) return iconOnly;
+    const iconOnly = btns.filter((b) => {
+      if (b.textContent?.trim()) return false;
+      if (!b.querySelector('svg')) return false;
+      const lbl = b.getAttribute('aria-label') || b.getAttribute('title') || '';
+      return !isNonRemoveTileLabel(lbl);
+    });
+    if (iconOnly.length > 0) return iconOnly[iconOnly.length - 1];
   }
   return null;
 }
 
 function findAttachmentSlots(attachmentsEl: HTMLElement): AttachmentSlot[] {
   if (attachmentsEl.querySelector(VIDEO_SEL)) return [];
-  const rawImgs = [...attachmentsEl.querySelectorAll<HTMLImageElement>('img')].filter(isAttachmentImage);
+  const isExplicit = attachmentsEl.matches(ATTACHMENTS_SEL);
+  const rawImgs = [...attachmentsEl.querySelectorAll<HTMLImageElement>('img')].filter((img) =>
+    isComposerAttachmentImage(img, isExplicit),
+  );
   if (rawImgs.length === 0) return [];
   // X renders 4-photo grids in two vertical column containers (TL, BL, TR, BR in DOM order).
   // Sort by visual reading order (row-first: TL, TR, BL, BR) so indices match X's true upload order.
@@ -787,7 +790,7 @@ export class XMediaReorder {
 
   private async applyReorder(st: ComposerMediaState) {
     if (st.applying) return;
-    const attachmentsEl = st.scope.querySelector<HTMLElement>(ATTACHMENTS_SEL);
+    const attachmentsEl = findAttachmentsContainer(st.scope);
     if (!attachmentsEl) return;
 
     const currentSrcs = st.draftOrder.map((it) => it.src);
@@ -827,7 +830,7 @@ export class XMediaReorder {
 
       // 3. Clear current attachments via X's native Remove buttons (from end to start)
       for (let attempt = 0; attempt < 8; attempt++) {
-        const liveAtt = st.scope.querySelector<HTMLElement>(ATTACHMENTS_SEL);
+        const liveAtt = findAttachmentsContainer(st.scope);
         if (!liveAtt) break;
         const slots = findAttachmentSlots(liveAtt);
         if (slots.length === 0) break;
@@ -838,7 +841,7 @@ export class XMediaReorder {
       }
 
       const cleared = await waitUntil(() => {
-        const liveAtt = st.scope.querySelector<HTMLElement>(ATTACHMENTS_SEL);
+        const liveAtt = findAttachmentsContainer(st.scope);
         return !liveAtt || findAttachmentSlots(liveAtt).length === 0;
       }, 2200);
       if (!cleared) throw new Error('attachments did not clear');
@@ -865,7 +868,7 @@ export class XMediaReorder {
 
       // 5. Wait for X to mount the newly ordered attachment previews
       await waitUntil(() => {
-        const liveAtt = st.scope.querySelector<HTMLElement>(ATTACHMENTS_SEL);
+        const liveAtt = findAttachmentsContainer(st.scope);
         return Boolean(liveAtt && findAttachmentSlots(liveAtt).length >= orderedFiles.length);
       }, 3500);
     } catch (err) {
@@ -882,10 +885,30 @@ export class XMediaReorder {
     if (!this.settings.xComposer.mediaReorder) return;
 
     const seenScopes = new Set<HTMLElement>();
+    const candidatePairs: Array<{ scope: HTMLElement; attachmentsEl: HTMLElement }> = [];
+    const queuedScopes = new Set<HTMLElement>();
 
+    // 1. Classic X via [data-testid="attachments"]
     document.querySelectorAll<HTMLElement>(ATTACHMENTS_SEL).forEach((attachmentsEl) => {
       const scope = findMediaScope(attachmentsEl);
-      if (!scope || seenScopes.has(scope)) return;
+      if (scope && !queuedScopes.has(scope)) {
+        queuedScopes.add(scope);
+        candidatePairs.push({ scope, attachmentsEl });
+      }
+    });
+
+    // 2. New Tailwind X via composer containers containing blob:/data: preview images
+    findAllComposers().forEach((scope) => {
+      if (queuedScopes.has(scope)) return;
+      const attachmentsEl = findAttachmentsContainer(scope);
+      if (attachmentsEl) {
+        queuedScopes.add(scope);
+        candidatePairs.push({ scope, attachmentsEl });
+      }
+    });
+
+    candidatePairs.forEach(({ scope, attachmentsEl }) => {
+      if (seenScopes.has(scope)) return;
 
       const slots = findAttachmentSlots(attachmentsEl);
       const st = this.getOrCreateState(scope);

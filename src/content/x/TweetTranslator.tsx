@@ -4,12 +4,17 @@ import { createTranslator } from '@/core/i18n';
 import { isLikelyTargetLang } from '@/core/parsers';
 import { resolveSceneProfile } from '@/core/storage';
 import type { AppSettings, TargetLang, UiLang } from '@/core/types';
+import {
+  containsTweetText,
+  findTweetArticles,
+  findTweetScope,
+  findTweetTextElements,
+  isInsideTweetText,
+} from './xDom';
 
 export type XTheme = 'light' | 'dim' | 'dark';
 type InlineKind = 'tweet' | 'bio' | 'card';
 
-const TWEET_TEXT_SEL = '[data-testid="tweetText"]';
-const TWEET_ARTICLE_SEL = 'article[data-testid="tweet"]';
 const USER_DESC_SEL = '[data-testid="UserDescription"]';
 const USER_CELL_SEL = '[data-testid="UserCell"], [data-testid="HoverCard"]';
 const CARD_WRAPPER_SEL = '[data-testid="card.wrapper"], [data-testid="twitterArticlePreview"], [data-testid="articlePreview"]';
@@ -84,20 +89,6 @@ export function extractCardText(el: HTMLElement): string {
   return out.join('\n').trim();
 }
 
-function findTweetScope(el: HTMLElement): HTMLElement | null {
-  const article = el.closest<HTMLElement>(TWEET_ARTICLE_SEL);
-  if (!article) return null;
-  let cur: HTMLElement | null = el.parentElement;
-  while (cur && cur !== article) {
-    const isQuoteBox =
-      (cur.getAttribute('role') === 'link' || cur.getAttribute('tabindex') === '0') &&
-      Boolean(cur.querySelector('[data-testid="User-Name"]'));
-    if (isQuoteBox) return cur;
-    cur = cur.parentElement;
-  }
-  return article;
-}
-
 function hasCardMedia(el: HTMLElement): boolean {
   return Boolean(el.matches(CARD_MEDIA_SEL) || el.querySelector(`${CARD_MEDIA_SEL}, img, video`));
 }
@@ -154,9 +145,9 @@ function findPreviewCards(targetLang: TargetLang): DetectedPreviewCard[] {
     if (!container.isConnected) return;
     if (container.closest('[contenteditable="true"]')) return;
     if (container.closest(ARTICLE_READ_SEL)) return;
-    if (container.closest(TWEET_TEXT_SEL)) return;
+    if (isInsideTweetText(container)) return;
     if (container.closest('[data-testid="User-Name"], [role="group"], [data-testid="socialContext"]')) return;
-    if (container.querySelector('[data-testid="User-Name"], [data-testid="tweetText"], [role="group"]')) return;
+    if (container.querySelector('[data-testid="User-Name"], [role="group"], article') || containsTweetText(container)) return;
 
     const scope = findTweetScope(container);
     if (!scope || byScope.has(scope)) return;
@@ -170,19 +161,23 @@ function findPreviewCards(targetLang: TargetLang): DetectedPreviewCard[] {
     byScope.set(scope, { scope, container, textAnchor, text });
   };
 
-  document.querySelectorAll<HTMLElement>(TWEET_ARTICLE_SEL).forEach((article) => {
+  findTweetArticles().forEach((article) => {
     if (article.closest(ARTICLE_READ_SEL) || article.querySelector(ARTICLE_READ_SEL)) return;
 
     // 1. Explicit card / article preview testids
-    article.querySelectorAll<HTMLElement>(CARD_WRAPPER_SEL).forEach((el) => registerCandidate(el));
+    article.querySelectorAll<HTMLElement>(CARD_WRAPPER_SEL).forEach((el) => {
+      if (el.closest('article') !== article) return;
+      registerCandidate(el);
+    });
 
     // 2. X Article cover image or /article/ link cards (walk up to card wrapper inside scope)
     article.querySelectorAll<HTMLElement>('[data-testid="article-cover-image"], a[href*="/article/"]').forEach((marker) => {
+      if (marker.closest('article') !== article) return;
       const scope = findTweetScope(marker);
       if (!scope || byScope.has(scope)) return;
       let cur: HTMLElement | null = marker;
       for (let step = 0; step < 5 && cur && cur !== scope; step++) {
-        if (cur.querySelector('[data-testid="User-Name"], [data-testid="tweetText"], [role="group"]')) break;
+        if (cur.querySelector('[data-testid="User-Name"], [role="group"], article') || containsTweetText(cur)) break;
         const txt = extractCardText(cur);
         if (txt.length >= 16) {
           registerCandidate(cur);
@@ -192,12 +187,13 @@ function findPreviewCards(targetLang: TargetLang): DetectedPreviewCard[] {
       }
     });
 
-    // 3. Structural fallback: clickable preview card containers (e.g. X Articles rendered via div[role="link"] without card.wrapper)
-    article.querySelectorAll<HTMLElement>('div[role="link"], a[role="link"]').forEach((box) => {
-      if (box.closest(TWEET_TEXT_SEL) || box.closest('[data-testid="User-Name"], [role="group"], [data-testid="socialContext"]')) {
+    // 3. Structural fallback: clickable preview card containers (e.g. X Articles rendered via div[role="link"] or <a href> without card.wrapper)
+    article.querySelectorAll<HTMLElement>('div[role="link"], a[role="link"], a[href^="https://t.co/"], a[href^="http"]').forEach((box) => {
+      if (box.closest('article') !== article) return;
+      if (isInsideTweetText(box) || box.closest('[data-testid="User-Name"], [role="group"], [data-testid="socialContext"]')) {
         return;
       }
-      if (box.querySelector('[data-testid="User-Name"], [data-testid="tweetText"], [role="group"]')) return;
+      if (box.querySelector('[data-testid="User-Name"], [role="group"], article') || containsTweetText(box)) return;
       const scope = findTweetScope(box);
       if (!scope || byScope.has(scope)) return;
       const raw = (box.innerText || '').trim();
@@ -210,14 +206,15 @@ function findPreviewCards(targetLang: TargetLang): DetectedPreviewCard[] {
     // 4. Fallback via X Article cover badge text ("𝕏 文章" / "Article") in case wrapper lacks role="link"
     article.querySelectorAll<HTMLElement>('span, div').forEach((node) => {
       if (node.children.length > 2) return;
+      if (node.closest('article') !== article) return;
       const txt = (node.textContent || '').trim();
       if (!/^(?:(?:𝕏|X)\s*)?(?:文章|Article|記事|아티클)$/iu.test(txt)) return;
-      if (node.closest(TWEET_TEXT_SEL) || node.closest('[data-testid="User-Name"], [role="group"]')) return;
+      if (isInsideTweetText(node) || node.closest('[data-testid="User-Name"], [role="group"]')) return;
       const scope = findTweetScope(node);
       if (!scope || byScope.has(scope)) return;
       let cur: HTMLElement | null = node.parentElement;
       for (let step = 0; step < 6 && cur && cur !== scope; step++) {
-        if (cur.querySelector('[data-testid="User-Name"], [data-testid="tweetText"], [role="group"]')) break;
+        if (cur.querySelector('[data-testid="User-Name"], [role="group"], article') || containsTweetText(cur)) break;
         if (extractCardText(cur).length >= 16) {
           registerCandidate(cur);
           if (byScope.has(scope)) break;
@@ -301,7 +298,7 @@ function findBioElements(): HTMLElement[] {
     for (const div of candidates) {
       if (seen.has(div)) continue;
       if (div.closest('[contenteditable="true"]')) continue;
-      if (div.closest(TWEET_TEXT_SEL)) continue;
+      if (isInsideTweetText(div)) continue;
       if (div.closest('[data-testid="User-Name"]')) continue;
       if (div.closest('[data-testid="userFollowIndicator"]')) continue;
       if (div.closest('[data-testid$="-follow"], [data-testid$="-unfollow"]')) continue;
@@ -2325,10 +2322,21 @@ export class XTweetTranslator {
     document.querySelectorAll<HTMLElement>('[data-testid="longformRichTextComponent"]').forEach((rich) => {
       const wrapper =
         rich.closest<HTMLElement>('[data-testid="twitterArticleReadView"]') ||
-        rich.closest<HTMLElement>('article[data-testid="tweet"]') ||
+        rich.closest<HTMLElement>('article') ||
         rich.parentElement;
       if (wrapper) containers.add(wrapper);
     });
+    // Fallback for New Tailwind X Articles without data-testid: article containing multiple [data-block="true"] nodes outside contenteditable
+    if (containers.size === 0) {
+      document.querySelectorAll<HTMLElement>('article').forEach((article) => {
+        const blocks = [...article.querySelectorAll<HTMLElement>('[data-block="true"]')].filter(
+          (b) => !b.closest('[contenteditable="true"]'),
+        );
+        if (blocks.length >= 2) {
+          containers.add(article);
+        }
+      });
+    }
 
     containers.forEach((container) => {
       const existingArt = this.articleByContainer.get(container);
@@ -2366,7 +2374,8 @@ export class XTweetTranslator {
       }
       const anchor =
         container.querySelector<HTMLElement>('[data-testid="longformRichTextComponent"]') ||
-        container.querySelector<HTMLElement>('[data-testid="twitter-article-title"]');
+        container.querySelector<HTMLElement>('[data-testid="twitter-article-title"]') ||
+        container.querySelector<HTMLElement>('[data-block="true"]:not([contenteditable="true"] *)');
       if (!anchor) return;
 
       const sampleBlocks = this.collectArticleBlocks(container, targetLang);
@@ -2385,7 +2394,7 @@ export class XTweetTranslator {
       const mount = document.createElement('div');
       shadow.append(style, mount);
 
-      if (anchor.getAttribute('data-testid') === 'longformRichTextComponent') {
+      if (anchor.getAttribute('data-testid') === 'longformRichTextComponent' || anchor.getAttribute('data-block') === 'true') {
         anchor.insertAdjacentElement('beforebegin', host);
       } else {
         anchor.insertAdjacentElement('afterend', host);
@@ -2436,8 +2445,8 @@ export class XTweetTranslator {
 
     const targetLang = this.settings.targetLang;
 
-    // 1. Standard & Quote Tweets
-    document.querySelectorAll<HTMLElement>(TWEET_TEXT_SEL).forEach((el) => {
+    // 1. Standard & Quote Tweets (both Classic data-testid X and New Tailwind X)
+    findTweetTextElements().forEach((el) => {
       this.attachInlineWidget(el, 'tweet', targetLang);
     });
 

@@ -9,6 +9,16 @@ import type { AppSettings, ComposeDirection, ComposeVariant, TargetLang } from '
 import { COMPOSE_PANEL_CSS, ComposePanel, type ProfileSummary } from './ComposePanel';
 import { XMediaReorder } from './MediaReorder';
 import { XTweetTranslator } from './TweetTranslator';
+import {
+  findAllComposers,
+  findComposerForNode,
+  findEditorsInComposer,
+  findSendButtonInComposer,
+  findTweetArticles,
+  findTweetTextElements,
+  getXEditorText,
+  isXEditorElement,
+} from './xDom';
 
 declare global {
   interface Window {
@@ -16,50 +26,63 @@ declare global {
   }
 }
 
-const SEND_SEL = '[data-testid="tweetButton"], [data-testid="tweetButtonInline"]';
-const EDITOR_SEL = '[data-testid^="tweetTextarea_"][contenteditable="true"]';
+function parseRgb(bg: string): [number, number, number, number] | null {
+  const m = bg.match(/[\d.]+/g);
+  if (!m || m.length < 3) return null;
+  const r = Number(m[0]);
+  const g = Number(m[1]);
+  const b = Number(m[2]);
+  const a = m.length >= 4 ? Number(m[3]) : 1;
+  return [r, g, b, a];
+}
 
 function detectXTheme(): 'light' | 'dim' | 'dark' {
-  const bg = getComputedStyle(document.body).backgroundColor || '';
-  const m = bg.match(/\d+/g);
-  if (!m || m.length < 3) return 'light';
-  const [r, g, b] = m.map(Number);
-  if (r > 200 && g > 200 && b > 200) return 'light';
-  if (r < 8 && g < 8 && b < 8) return 'dark';
-  return 'dim';
+  const bodyRgb = parseRgb(getComputedStyle(document.body).backgroundColor || '');
+  const htmlRgb = parseRgb(getComputedStyle(document.documentElement).backgroundColor || '');
+  const rgb = bodyRgb && bodyRgb[3] > 0.05 ? bodyRgb : htmlRgb && htmlRgb[3] > 0.05 ? htmlRgb : null;
+  if (rgb) {
+    const [r, g, b] = rgb;
+    if (r > 200 && g > 200 && b > 200) return 'light';
+    if (r < 12 && g < 12 && b < 12) return 'dark';
+    return 'dim';
+  }
+  const cls = document.documentElement.className || '';
+  if (/\bdark\b/i.test(cls)) return 'dark';
+  return 'light';
 }
 
 function editorText(ed: HTMLElement): string {
-  const blocks = ed.querySelectorAll<HTMLElement>('[data-block="true"]');
-  const draft = blocks.length ? Array.from(blocks, block => block.textContent ?? '').join('\n') : ed.innerText || ed.textContent || '';
-  return draft.replace(/\u200B/g, '');
+  return getXEditorText(ed);
 }
 
 function composerOf(node: Element | null): HTMLElement | null {
-  if (!node) return null;
-  let cur: HTMLElement | null = node as HTMLElement;
-  for (let i = 0; cur && i < 12; i++, cur = cur.parentElement) {
-    if (cur.querySelector(EDITOR_SEL) && cur.querySelector(SEND_SEL)) return cur;
-  }
-  return null;
+  return findComposerForNode(node);
 }
 
 function editorsIn(comp: HTMLElement): HTMLElement[] {
-  return [...comp.querySelectorAll<HTMLElement>(EDITOR_SEL)];
+  return findEditorsInComposer(comp);
+}
+
+function findEditorFromEventTarget(target: EventTarget | null): HTMLElement | null {
+  if (!(target instanceof Element)) return null;
+  if (isXEditorElement(target)) return target;
+  const closest = target.closest<HTMLElement>('[data-testid^="tweetTextarea_"][contenteditable="true"], textarea, [contenteditable="true"][role="textbox"]');
+  return closest && isXEditorElement(closest) ? closest : null;
 }
 
 function replyTargetTweetText(comp: HTMLElement): HTMLElement | null {
   const ed = editorsIn(comp)[0];
   if (!ed) return null;
   const dialog = comp.closest('[role="dialog"]');
-  const scope = dialog || document.querySelector('[data-testid="primaryColumn"]') || document;
-  const arts = [...scope.querySelectorAll('article[data-testid="tweet"]')];
+  const scope = dialog || document.querySelector('[data-testid="primaryColumn"], main') || document;
+  const arts = findTweetArticles(scope);
   let best: Element | null = null;
   for (const a of arts) {
     if (a.compareDocumentPosition(ed) & Node.DOCUMENT_POSITION_FOLLOWING) best = a;
   }
   if (!best && dialog) best = arts[0] || null;
-  return best ? best.querySelector<HTMLElement>('[data-testid="tweetText"]') : null;
+  if (!best) return null;
+  return findTweetTextElements(best)[0] || null;
 }
 
 function setEditorText(ed: HTMLElement, text: string): Promise<void> {
@@ -96,10 +119,11 @@ function ensureToolbarStyles() {
     .plx-trigger-btn {
       display: inline-flex;
       align-items: center;
+      flex-shrink: 0;
       gap: 4px;
       height: 30px;
       padding: 0 10px;
-      margin-left: 6px;
+      margin: 0 6px;
       border-radius: 999px;
       border: 1px solid rgba(79, 70, 229, 0.35);
       background: rgba(79, 70, 229, 0.1);
@@ -184,7 +208,7 @@ interface PanelState {
   document.addEventListener(
     'focusin',
     (e) => {
-      const ed = (e.target as Element | null)?.closest?.<HTMLElement>(EDITOR_SEL);
+      const ed = findEditorFromEventTarget(e.target);
       if (ed) lastFocusedEd = ed;
     },
     true,
@@ -489,9 +513,9 @@ interface PanelState {
     const shortcutLabel = formatShortcut(settings.shortcuts.openCompose);
     const targetLang = settings.xComposer.composeTargetLang;
     const targetName = getLangMeta(targetLang).native;
-    document.querySelectorAll<HTMLElement>(SEND_SEL).forEach((btn) => {
-      const comp = composerOf(btn);
-      if (!comp) return;
+    findAllComposers().forEach((comp) => {
+      const btn = findSendButtonInComposer(comp);
+      if (!btn) return;
       const eds = editorsIn(comp);
       for (const editor of eds) {
         if (!settings.xComposer.enabled || !editorText(editor).trim()) panelStates.delete(editor);
@@ -523,16 +547,18 @@ interface PanelState {
         trigger.title = `Paraline → ${targetName}${shortcutLabel ? ` (${shortcutLabel})` : ''}`;
         trigger.classList.toggle('ready', needsTr);
       }
-
     });
   }
 
   document.addEventListener('input', event => {
-    const editor = (event.target as Element | null)?.closest?.<HTMLElement>(EDITOR_SEL);
-    if (!editor || editorText(editor).trim()) return;
-    const state = panelStates.get(editor);
-    if (state) closePanel(state);
-    panelStates.delete(editor);
+    const editor = findEditorFromEventTarget(event.target);
+    if (!editor) return;
+    if (!editorText(editor).trim()) {
+      const state = panelStates.get(editor);
+      if (state) closePanel(state);
+      panelStates.delete(editor);
+    }
+    syncComposerToolbars();
   }, true);
 
   window.addEventListener(
@@ -548,8 +574,7 @@ interface PanelState {
         e.stopPropagation();
         let comp = lastFocusedEd?.isConnected ? composerOf(lastFocusedEd) : null;
         if (!comp) {
-          const send = document.querySelector(SEND_SEL);
-          if (send) comp = composerOf(send);
+          comp = findAllComposers()[0] || null;
         }
         if (comp) void openComposePanel(comp);
         else showToast('No X post/reply box found on this page');
