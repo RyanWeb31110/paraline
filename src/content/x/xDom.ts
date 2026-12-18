@@ -285,25 +285,43 @@ export function findAllComposers(root: ParentNode = document): HTMLElement[] {
 }
 
 /**
- * Checks if `el` is an uploaded attachment preview image inside a composer (never a profile avatar or emoji).
+ * Checks if `el` is an uploaded attachment preview image inside a composer (never a profile avatar, emoji, or quoted tweet photo).
  */
 export function isComposerAttachmentImage(img: HTMLImageElement, insideExplicitAttachments = false): boolean {
   if (isParalineOwned(img)) return false;
+  // Never pick up images belonging to a quoted tweet card inside a quote-composer
+  if (img.closest('article')) return false;
   const src = img.getAttribute('src') || img.currentSrc || '';
   if (!src) return false;
   if (/twimg\.com\/(?:emoji|profile_images|profile_banners)/i.test(src)) return false;
-  if (src.startsWith('blob:') || src.startsWith('data:image/') || /pbs\.twimg\.com\/media/i.test(src)) {
+  if (src.startsWith('blob:') || src.startsWith('data:image/')) {
     return true;
   }
   if (!insideExplicitAttachments) return false;
+  if (/pbs\.twimg\.com\/media/i.test(src)) return true;
   const r = img.getBoundingClientRect();
   return r.width >= 48 && r.height >= 48;
+}
+
+function isHorizontalContainer(el: HTMLElement | null): boolean {
+  if (!el) return false;
+  try {
+    const cs = getComputedStyle(el);
+    if (cs.display === 'flex' || cs.display === 'inline-flex') {
+      return cs.flexDirection === 'row' || cs.flexDirection === 'row-reverse';
+    }
+    if (cs.display === 'grid' || cs.display === 'inline-grid') {
+      const cols = cs.gridTemplateColumns.trim().split(/\s+/).filter(Boolean);
+      return cols.length > 1;
+    }
+  } catch {}
+  return false;
 }
 
 /**
  * Finds the media attachments container inside a composer scope.
  * Classic X: [data-testid="attachments"]
- * New Tailwind X: tightest ancestor of all blob:/data: attachment previews that doesn't wrap the editor or toolbar.
+ * New Tailwind X: tightest vertical-flow ancestor of all blob:/data: attachment previews that doesn't wrap the editor, quoted tweet, or toolbar.
  */
 export function findAttachmentsContainer(scope: HTMLElement): HTMLElement | null {
   const classic = scope.querySelector<HTMLElement>('[data-testid="attachments"]');
@@ -327,14 +345,26 @@ export function findAttachmentsContainer(scope: HTMLElement): HTMLElement | null
   const sendBtn = findSendButtonInComposer(scope);
 
   // Ascend to include the media section wrapper (e.g. "Tag people" / "Add description" row)
-  // while stopping strictly before any ancestor that also wraps the editor, fileInput, or submit button.
+  // while stopping strictly before any ancestor that also wraps the editor, quoted tweet, fileInput, or submit button,
+  // and ensuring the final anchor's parent is NOT a horizontal flex/grid row (which would place the bar side-by-side).
   let cur: HTMLElement = lca;
   while (cur.parentElement && cur.parentElement !== scope) {
     const parent = cur.parentElement;
     if (editors.some((ed) => parent.contains(ed))) break;
     if (fileInput && parent.contains(fileInput)) break;
     if (sendBtn && parent.contains(sendBtn)) break;
+    if (parent.querySelector('article')) break;
+    // Stop if moving up would make our new parent a horizontal row (like [avatar, rightColumn])
+    if (isHorizontalContainer(parent.parentElement) && !isHorizontalContainer(parent)) {
+      cur = parent;
+      break;
+    }
     cur = parent;
+  }
+
+  // Final safety check: never insert a full-width reorder bar as a sibling inside a horizontal flex/grid row
+  if (isHorizontalContainer(cur.parentElement)) {
+    return null;
   }
   return cur;
 }
