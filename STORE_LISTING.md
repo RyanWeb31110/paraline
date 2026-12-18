@@ -18,7 +18,7 @@
 一、网页智能双语阅读（⌥T / Alt+T）
 - 4 种显示模式：双层对照 / 纯译文覆盖 / 覆盖+悬停看原文 / 悬停即译（极省 Token）
 - 4 种克制排版样式：极简无框 / 左竖线引导 / 弱化原文 / 极细虚线，拒绝厚重色块
-- 3 档翻译范围：智能全页（正文 + 导航 + 目录 + 页脚）/ 仅正文 / 强制全页，保留按钮图标与原有布局
+- 3 档翻译范围：智能全页（正文 + 导航 + 目录 + 页脚）/ 仅正文 / 强制全页，保留按钮图标与原有布局，并自动解除卡片行数截断让译文完整展开
 - 按站点记忆偏好：自动记住每个网站的模式、样式与范围
 - 自由拖动磁吸悬浮球：可拖到任意位置，贴近左右边缘自动半隐藏收起，不遮挡内容
 - 智能滚屏省 Token：非对称预加载下一屏，快速滑过中间段落不发请求、不浪费额度
@@ -28,6 +28,7 @@
 - 单条帖子、文章预览卡片与简介一键翻译：仅在外语内容下方显示轻量按钮；展开流式译文卡，自带「只看译文 / 显示原文」、复制、重译、收起，自动适配浅色 / 暗蓝 / 纯黑主题
 - 长文逐段渐进翻译：顶部毛玻璃吸顶进度栏（显示已译段数），支持随滚按需续翻、随时暂停/继续、只看译文与还原原文
 - 已缓存内容重访自动秒展开：刷新或重访看过的帖子/长文，0 Token 瞬间展开
+- 多图发帖无损拖拽排序：上传 2–4 张图片时在预览下方显示轻量排序条，本地无损暂存原图，支持拖拽或箭头自由调整图片顺序并一键回填，无需删图重传
 - 帖子 5 选母语写作：主动唤起、填入译文、恢复原文、字数统计，发布和回复始终使用 X 原生按钮或快捷键
 
 三、全网全语种「5 选母语写作」（⌥E / Alt+E）
@@ -43,7 +44,7 @@
 五、自有 API Key 直连 & 本地缓存隐私保护
 - 兼容主流大模型原生接口、自定义中转接口以及本机部署的本地模型服务
 - 自动探测接口协议与可用模型列表（0 Token 检测），支持搜索选择或手动输入模型 ID
-- 分场景模型路由：日常网页与字幕可选用高速经济模型，5 选写作可单独指定旗舰模型；未填写 Key 时也提供免费翻译兜底
+- 分场景模型路由：日常网页与字幕可选用高速经济模型，5 选写作可单独指定旗舰模型；未配置 Key 时也提供免费翻译服务即开即用
 - 严格按「渠道 + 模型」隔离的本地 IndexedDB LRU 缓存（上限 10,000 条），提供省字统计与 JSON 导出/导入备份
 - 内置 5 种界面语言，100% 本地隐私优先，API Key 仅保存在当前浏览器本地
 
@@ -64,7 +65,7 @@ Most translation extensions only help you read—and lock AI models behind month
 1. Smart Web Bilingual Reading (⌥T / Alt+T)
 - 4 Display Modes: Bilingual Stacked, Replace Original, Replace + Hover Original Popover, and Hover-to-Translate
 - 4 Refined Visual Styles: Minimal Borderless, Left Accent Line, Dim Original, and Dashed Underline — crisp typography with zero bulky boxes
-- 3 Scopes: Smart Full Page (Article + Nav + TOC + Footer), Main Content Only, and Force All — preserves button icons and clean layouts
+- 3 Scopes: Smart Full Page (Article + Nav + TOC + Footer), Main Content Only, and Force All — preserves button icons and clean layouts, and automatically unclips clamped blog/card excerpts so translations stay fully visible
 - Per-site preference memory & freely draggable magnetic floating orb that auto-tucks at left/right screen edges
 - Smart scroll-settle 1-screen preload: skips rapidly scrolled-past sections so you never waste tokens
 - Selection quick-translate bubble & customizable keyboard shortcuts
@@ -73,6 +74,7 @@ Most translation extensions only help you read—and lock AI models behind month
 - One-Click Post, Card & Bio Translation: Subtle button under foreign-language posts, embedded article preview cards, and user bios; streams a Light/Dim/Dark-adaptive card with Hide Original toggle, Copy, Retry, and Collapse
 - Progressive Long-Form Article Translation: Frosted-glass sticky progress bar with scroll-on-demand translation, Pause/Resume, Hide Original toggle, and one-click Restore
 - Instant Auto-Restore: Previously translated posts & articles auto-expand from local cache at 0 tokens when revisited
+- Lossless Multi-Image Drag-to-Reorder: Shows a lightweight reorder bar under 2–4 attached photos in the post composer—drag or click arrows to rearrange images and apply the new order in one click without deleting and re-uploading manually
 - Native 5-Style Post Composer: Manually insert or restore text and check character counts. X handles posting and replies directly.
 
 3. Site-Aware 5-Style Multilingual Writer (⌥E / Alt+E)
@@ -86,7 +88,7 @@ Most translation extensions only help you read—and lock AI models behind month
 
 5. Own API Key, Direct Connections & Zero-Waste Local Cache
 - Connects directly from your browser to major cloud AI providers, custom compatible endpoints, or local self-hosted models — with zero-token protocol & model auto-detection and a searchable model selector
-- Per-scene model routing (fast models for reading and subtitles, flagship models for 5-style writing) plus an optional free fallback translator when no API key is configured
+- Per-scene model routing (fast models for reading and subtitles, flagship models for 5-style writing) plus built-in free translation ready out of the box when no API key is configured
 - Strict per-endpoint & per-model local IndexedDB LRU cache (10,000 entries) with token-savings statistics and JSON export/import backup
 - Supports 5 interface languages with 100% local-first privacy — your API keys never leave your browser
 
