@@ -27,61 +27,66 @@ const TOOLS_CSS = `
   .plx-tl-bar {
     display: inline-flex;
     align-items: center;
-    gap: 2px;
+    gap: 4px;
   }
   .plx-tl-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 2px;
-    height: 28px;
-    min-width: 28px;
+    gap: 2.5px;
+    height: 22px;
+    min-width: 24px;
     padding: 0 6px;
     border-radius: 999px;
-    border: none;
-    background: transparent;
-    color: #536471;
-    font-size: 11px;
+    border: 1px solid rgba(79, 70, 229, 0.22);
+    background: rgba(79, 70, 229, 0.07);
+    color: #4f46e5;
+    font-size: 10.5px;
     font-weight: 700;
     line-height: 1;
     cursor: pointer;
     white-space: nowrap;
-    transition: background 0.14s ease, color 0.14s ease, transform 0.1s ease;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, transform 0.1s ease;
   }
   .plx-tl-btn svg {
-    width: 15px;
-    height: 15px;
+    width: 13px;
+    height: 13px;
     display: block;
     flex-shrink: 0;
   }
   .plx-tl-btn:hover:not(:disabled) {
-    background: rgba(79, 70, 229, 0.11);
-    color: #4f46e5;
+    background: rgba(79, 70, 229, 0.15);
+    border-color: rgba(79, 70, 229, 0.42);
+    color: #4338ca;
   }
   .plx-tl-btn:active:not(:disabled) {
     transform: scale(0.94);
   }
   .plx-tl-btn.done {
-    background: rgba(16, 185, 129, 0.12);
+    background: rgba(16, 185, 129, 0.14);
+    border-color: rgba(16, 185, 129, 0.36);
     color: #059669;
   }
   .plx-tl-btn:disabled {
     opacity: 0.5;
     cursor: wait;
   }
-  .plx-tl-bar[data-theme="dim"] .plx-tl-btn {
-    color: #8b98a5;
-  }
+  .plx-tl-bar[data-theme="dim"] .plx-tl-btn,
   .plx-tl-bar[data-theme="dark"] .plx-tl-btn {
-    color: #71767b;
+    background: rgba(129, 140, 248, 0.12);
+    border-color: rgba(129, 140, 248, 0.28);
+    color: #a5b4fc;
   }
   .plx-tl-bar[data-theme="dim"] .plx-tl-btn:hover:not(:disabled),
   .plx-tl-bar[data-theme="dark"] .plx-tl-btn:hover:not(:disabled) {
-    background: rgba(129, 140, 248, 0.16);
-    color: #a5b4fc;
+    background: rgba(129, 140, 248, 0.22);
+    border-color: rgba(129, 140, 248, 0.48);
+    color: #c7d2fe;
   }
   .plx-tl-bar[data-theme="dim"] .plx-tl-btn.done,
   .plx-tl-bar[data-theme="dark"] .plx-tl-btn.done {
+    background: rgba(16, 185, 129, 0.18);
+    border-color: rgba(52, 211, 153, 0.42);
     color: #34d399;
   }
   .plx-tl-count {
