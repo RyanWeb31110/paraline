@@ -17,67 +17,77 @@ import {
 
 const TOOLS_CSS = `
   :host {
-    display: block;
-    margin: 4px 0 2px;
+    display: inline-flex;
+    align-items: center;
+    align-self: center;
+    margin-left: 4px;
+    flex-shrink: 0;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
   }
   .plx-tl-bar {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    flex-wrap: wrap;
-    opacity: 0.72;
-    transition: opacity 0.15s ease;
-  }
-  .plx-tl-bar:hover {
-    opacity: 1;
+    gap: 2px;
   }
   .plx-tl-btn {
     display: inline-flex;
     align-items: center;
-    gap: 3px;
-    padding: 2px 7px;
+    justify-content: center;
+    gap: 2px;
+    height: 28px;
+    min-width: 28px;
+    padding: 0 6px;
     border-radius: 999px;
-    border: 1px solid rgba(15, 23, 42, 0.12);
-    background: rgba(15, 23, 42, 0.03);
-    color: #475569;
+    border: none;
+    background: transparent;
+    color: #536471;
     font-size: 11px;
-    font-weight: 500;
-    line-height: 1.35;
+    font-weight: 700;
+    line-height: 1;
     cursor: pointer;
     white-space: nowrap;
-    transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+    transition: background 0.14s ease, color 0.14s ease, transform 0.1s ease;
+  }
+  .plx-tl-btn svg {
+    width: 15px;
+    height: 15px;
+    display: block;
+    flex-shrink: 0;
   }
   .plx-tl-btn:hover:not(:disabled) {
-    background: rgba(79, 70, 229, 0.10);
-    border-color: rgba(79, 70, 229, 0.30);
+    background: rgba(79, 70, 229, 0.11);
     color: #4f46e5;
+  }
+  .plx-tl-btn:active:not(:disabled) {
+    transform: scale(0.94);
   }
   .plx-tl-btn.done {
     background: rgba(16, 185, 129, 0.12);
-    border-color: rgba(16, 185, 129, 0.32);
     color: #059669;
-    font-weight: 600;
   }
   .plx-tl-btn:disabled {
-    opacity: 0.55;
+    opacity: 0.5;
     cursor: wait;
   }
-  .plx-tl-bar[data-theme="dim"] .plx-tl-btn,
+  .plx-tl-bar[data-theme="dim"] .plx-tl-btn {
+    color: #8b98a5;
+  }
   .plx-tl-bar[data-theme="dark"] .plx-tl-btn {
-    border-color: rgba(255, 255, 255, 0.12);
-    background: rgba(255, 255, 255, 0.04);
-    color: #94a3b8;
+    color: #71767b;
   }
   .plx-tl-bar[data-theme="dim"] .plx-tl-btn:hover:not(:disabled),
   .plx-tl-bar[data-theme="dark"] .plx-tl-btn:hover:not(:disabled) {
     background: rgba(129, 140, 248, 0.16);
-    border-color: rgba(129, 140, 248, 0.36);
     color: #a5b4fc;
   }
   .plx-tl-bar[data-theme="dim"] .plx-tl-btn.done,
   .plx-tl-bar[data-theme="dark"] .plx-tl-btn.done {
     color: #34d399;
+  }
+  .plx-tl-count {
+    font-size: 10.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
   }
 `;
 
@@ -241,7 +251,7 @@ interface ToolBarProps {
 
 function TweetToolBarView(props: ToolBarProps) {
   const t = createTranslator(props.uiLang);
-  const mediaLabel =
+  const mediaTip =
     props.dlState === 'busy'
       ? t('xDownloading')
       : props.dlState === 'done'
@@ -251,20 +261,54 @@ function TweetToolBarView(props: ToolBarProps) {
           : props.mediaCount > 1
             ? t('xDownloadPhotos', { n: props.mediaCount })
             : t('xDownloadMedia');
+  const mdTip = props.mdDone ? t('xCopyMdDone') : t('xCopyMd');
+  const threadTip = props.threadDone
+    ? t('xCopyThreadDone', { n: props.threadCount })
+    : t('xCopyThread', { n: props.threadCount });
 
   return (
     <div class="plx-tl-bar" data-theme={props.theme}>
-      <button type="button" class={`plx-tl-btn${props.mdDone ? ' done' : ''}`} onClick={props.onCopyMd}>
-        <span>{props.mdDone ? '✓' : '📋'}</span>
-        <span>{props.mdDone ? t('xCopyMdDone') : t('xCopyMd')}</span>
+      <button
+        type="button"
+        class={`plx-tl-btn${props.mdDone ? ' done' : ''}`}
+        title={mdTip}
+        aria-label={mdTip}
+        onClick={props.onCopyMd}
+      >
+        {props.mdDone ? (
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12" />
+          </svg>
+        ) : (
+          <span>MD</span>
+        )}
       </button>
 
       {props.threadCount >= 2 && (
-        <button type="button" class={`plx-tl-btn${props.threadDone ? ' done' : ''}`} onClick={props.onCopyThread}>
-          <span>{props.threadDone ? '✓' : '🧵'}</span>
-          <span>
-            {props.threadDone ? t('xCopyThreadDone', { n: props.threadCount }) : t('xCopyThread', { n: props.threadCount })}
-          </span>
+        <button
+          type="button"
+          class={`plx-tl-btn${props.threadDone ? ' done' : ''}`}
+          title={threadTip}
+          aria-label={threadTip}
+          onClick={props.onCopyThread}
+        >
+          {props.threadDone ? (
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+          ) : (
+            <>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="8" y1="6" x2="21" y2="6" />
+                <line x1="8" y1="12" x2="21" y2="12" />
+                <line x1="8" y1="18" x2="21" y2="18" />
+                <circle cx="3.5" cy="6" r="1.2" fill="currentColor" stroke="none" />
+                <circle cx="3.5" cy="12" r="1.2" fill="currentColor" stroke="none" />
+                <circle cx="3.5" cy="18" r="1.2" fill="currentColor" stroke="none" />
+              </svg>
+              <span class="plx-tl-count">{props.threadCount}</span>
+            </>
+          )}
         </button>
       )}
 
@@ -272,11 +316,25 @@ function TweetToolBarView(props: ToolBarProps) {
         <button
           type="button"
           class={`plx-tl-btn${props.dlState === 'done' ? ' done' : ''}`}
+          title={mediaTip}
+          aria-label={mediaTip}
           disabled={props.dlState === 'busy'}
           onClick={props.onDownloadMedia}
         >
-          <span>{props.dlState === 'done' ? '✓' : '↓'}</span>
-          <span>{mediaLabel}</span>
+          {props.dlState === 'done' ? (
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
+          ) : (
+            <>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              {props.mediaCount > 1 && <span class="plx-tl-count">{props.mediaCount}</span>}
+            </>
+          )}
         </button>
       )}
     </div>
@@ -535,7 +593,8 @@ export class XTweetTools {
         const mount = document.createElement('div');
         shadow.append(style, mount);
 
-        actionBar.insertAdjacentElement('beforebegin', host);
+        // Mount inline at the right end of X's native action bar ([role="group"]) for zero extra vertical height
+        actionBar.appendChild(host);
 
         slot = {
           article,

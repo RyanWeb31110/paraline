@@ -549,50 +549,58 @@ function parseDomViewsForArticle(article: HTMLElement): number {
   return 0;
 }
 
+function findTopMoreButton(article: HTMLElement): HTMLElement | null {
+  const caret = article.querySelector<HTMLElement>('[data-testid="caret"]');
+  if (caret && caret.closest('article') === article) return caret;
+
+  const actionGroups = new Set(
+    [...article.querySelectorAll<HTMLElement>('[role="group"]')].filter((g) => g.closest('article') === article),
+  );
+  const btns = [...article.querySelectorAll<HTMLButtonElement>('button')].filter((b) => {
+    if (b.closest('[data-paraline-ignore]')) return false;
+    if (b.closest('article') !== article) return false;
+    for (const g of actionGroups) {
+      if (g.contains(b)) return false;
+    }
+    return true;
+  });
+  const byAria = btns.find((b) => /^(?:more|更多|もっと見る|더 보기)$/i.test((b.getAttribute('aria-label') || '').trim()));
+  if (byAria) return byAria;
+  return btns.find((b) => !b.textContent?.trim() && Boolean(b.querySelector('svg'))) || null;
+}
+
 function findHeaderRightAnchor(
   article: HTMLElement,
   timeLink: HTMLAnchorElement,
 ): { target: HTMLElement; position: 'beforebegin' | 'beforeend' } {
-  // 1. Classic X: [data-testid="caret"] in the top-right of the tweet header
-  let rightBtn: HTMLElement | null = article.querySelector<HTMLElement>('[data-testid="caret"]');
-  if (rightBtn && rightBtn.closest('article') !== article) rightBtn = null;
-
-  // 2. Find the header flex row containing both `timeLink` and the right-hand action button ("...")
-  let headerRow: HTMLElement | null = null;
-  let cur: HTMLElement | null = timeLink.parentElement;
-  for (let i = 0; cur && cur !== article && i < 6; i++, cur = cur.parentElement) {
-    if (cur.querySelector('[role="group"], div[lang][dir="auto"], p[lang][dir="auto"], [data-testid="tweetText"]')) {
-      break;
-    }
-    if (rightBtn && cur.contains(rightBtn)) {
-      headerRow = cur;
-      break;
-    }
-    if (!rightBtn) {
-      const btns = [...cur.querySelectorAll<HTMLButtonElement>('button')].filter(
-        (b) => !b.closest('[data-paraline-ignore]') && b.closest('article') === article,
-      );
-      if (btns.length > 0) {
-        rightBtn = btns[btns.length - 1];
-        headerRow = cur;
+  // 1. Always try to place flush-right before the tweet's top-right "..." More button
+  //    (works for both timeline tweets AND focal tweets on /status/ detail pages where timeLink is below the text)
+  const rightBtn = findTopMoreButton(article);
+  if (rightBtn) {
+    let headerRow: HTMLElement | null = rightBtn.parentElement;
+    for (let i = 0; headerRow && headerRow !== article && i < 6; i++, headerRow = headerRow.parentElement) {
+      if (headerRow.querySelector('[role="group"], div[lang][dir="auto"], p[lang][dir="auto"], [data-testid="tweetText"]')) {
         break;
       }
+      if (headerRow.querySelector('a[href^="/"]')) {
+        let rightSlot: HTMLElement = rightBtn;
+        while (rightSlot.parentElement && rightSlot.parentElement !== headerRow) {
+          if (rightSlot.parentElement.querySelector('a[href^="/"]')) break;
+          rightSlot = rightSlot.parentElement;
+        }
+        return { target: rightSlot, position: 'beforebegin' };
+      }
     }
+    return { target: rightBtn, position: 'beforebegin' };
   }
 
-  if (rightBtn && headerRow) {
-    // Ascend from `rightBtn` to its direct child inside `headerRow` (e.g. wrapper holding Grok + "..." buttons)
-    let rightSlot: HTMLElement = rightBtn;
-    while (rightSlot.parentElement && rightSlot.parentElement !== headerRow) {
-      if (rightSlot.parentElement.contains(timeLink)) break;
-      rightSlot = rightSlot.parentElement;
-    }
-    return { target: rightSlot, position: 'beforebegin' };
-  }
-
-  // Fallback (e.g. nested quote tweet without a "..." button): append to the end of the quote header row
+  // 2. Fallback (e.g. nested quote tweet without a "..." button): append to the right end of the header/meta row
   let quoteRow: HTMLElement = timeLink.parentElement || timeLink;
-  if (quoteRow.parentElement && quoteRow.parentElement !== article && !quoteRow.parentElement.querySelector('div[lang][dir="auto"], [data-testid="tweetText"]')) {
+  if (
+    quoteRow.parentElement &&
+    quoteRow.parentElement !== article &&
+    !quoteRow.parentElement.querySelector('div[lang][dir="auto"], [data-testid="tweetText"]')
+  ) {
     quoteRow = quoteRow.parentElement;
   }
   return { target: quoteRow, position: 'beforeend' };
