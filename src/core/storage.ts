@@ -119,6 +119,10 @@ export function getDefaultSettings(): AppSettings {
       enabled: true,
       tweetTranslateButton: true,
       mediaReorder: true,
+      viralMonitor: true,
+      tweetTools: true,
+      cleanLinks: true,
+      imageLightbox: true,
       showNotes: true,
       composeTargetLang: 'en',
       noteLang: 'zh-CN',
@@ -234,6 +238,10 @@ export function normalizeSettings(raw?: Partial<AppSettings> | null): AppSetting
       enabled: raw.xComposer?.enabled ?? def.xComposer.enabled,
       tweetTranslateButton: raw.xComposer?.tweetTranslateButton ?? def.xComposer.tweetTranslateButton,
       mediaReorder: raw.xComposer?.mediaReorder ?? def.xComposer.mediaReorder,
+      viralMonitor: raw.xComposer?.viralMonitor ?? def.xComposer.viralMonitor,
+      tweetTools: raw.xComposer?.tweetTools ?? def.xComposer.tweetTools,
+      cleanLinks: raw.xComposer?.cleanLinks ?? def.xComposer.cleanLinks,
+      imageLightbox: raw.xComposer?.imageLightbox ?? def.xComposer.imageLightbox,
       showNotes: raw.xComposer?.showNotes ?? def.xComposer.showNotes,
       composeTargetLang: isSupportedLang(raw.xComposer?.composeTargetLang)
         ? raw.xComposer!.composeTargetLang

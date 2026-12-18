@@ -80,6 +80,10 @@ export interface XComposerSettings {
   enabled: boolean;
   tweetTranslateButton: boolean;
   mediaReorder: boolean;
+  viralMonitor: boolean;
+  tweetTools: boolean;
+  cleanLinks: boolean;
+  imageLightbox: boolean;
   showNotes: boolean;
   composeTargetLang: TargetLang;
   noteLang: TargetLang;

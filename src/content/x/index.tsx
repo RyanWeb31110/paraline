@@ -7,8 +7,11 @@ import { formatShortcut, matchesShortcut } from '@/core/shortcuts';
 import { loadSettings, onSettingsChanged } from '@/core/storage';
 import type { AppSettings, ComposeDirection, ComposeVariant, TargetLang } from '@/core/types';
 import { COMPOSE_PANEL_CSS, ComposePanel, type ProfileSummary } from './ComposePanel';
+import { XImageLightbox } from './ImageLightbox';
 import { XMediaReorder } from './MediaReorder';
+import { XTweetTools } from './TweetTools';
 import { XTweetTranslator } from './TweetTranslator';
+import { XViralMonitor } from './ViralMonitor';
 import {
   findAllComposers,
   findComposerForNode,
@@ -19,6 +22,7 @@ import {
   getXEditorText,
   isXEditorElement,
 } from './xDom';
+import { xTweetStore } from './xStore';
 
 declare global {
   interface Window {
@@ -583,6 +587,9 @@ interface PanelState {
     true,
   );
 
+  // Start passive GraphQL tweet store (pulls tweets already captured since document_start)
+  xTweetStore.start();
+
   // One-click per-tweet translator under foreign-language posts on X
   const tweetTranslator = new XTweetTranslator(settings, detectXTheme);
   tweetTranslator.start();
@@ -590,6 +597,18 @@ interface PanelState {
   // Lossless multi-image drag-to-reorder bar in X post/reply composers
   const mediaReorder = new XMediaReorder(settings, detectXTheme);
   mediaReorder.start();
+
+  // Real-time impression velocity badges, Golden Reply Window, bookmark counts & live leaderboard
+  const viralMonitor = new XViralMonitor(settings, detectXTheme);
+  viralMonitor.start();
+
+  // One-click Markdown / Thread copy, lossless media downloader & clean t.co link expansion
+  const tweetTools = new XTweetTools(settings, detectXTheme);
+  tweetTools.start();
+
+  // Enhanced X image / long-image lightbox viewer (zoom, drag pan, auto vertical scroll)
+  const imageLightbox = new XImageLightbox(settings);
+  imageLightbox.start();
 
   // Observe X DOM updates for composers
   let scanTimer: number | null = null;
@@ -607,6 +626,9 @@ interface PanelState {
     settings = next;
     tweetTranslator.updateSettings(next);
     mediaReorder.updateSettings(next);
+    viralMonitor.updateSettings(next);
+    tweetTools.updateSettings(next);
+    imageLightbox.updateSettings(next);
     syncComposerToolbars();
     for (const st of openPanels) {
       st.directions = next.xComposer.directions;

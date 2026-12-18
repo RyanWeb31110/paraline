@@ -1,6 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 import { hasOrderChanged, isRemoveButtonLabel, reorderItems, sortIndicesByVisualOrder } from '@/content/x/MediaReorder';
 import { isNoiseCardLine, isTranslatableTweet } from '@/content/x/TweetTranslator';
+import {
+  computeTweetMetrics,
+  expandShortUrlsInText,
+  formatThreadMarkdown,
+  formatTweetMarkdown,
+  stripTrackingParams,
+  toOrigTwitterImageUrl,
+} from '@/content/x/xUtils';
 import { makeCacheKey, makeProfileCacheTag } from '@/core/cache';
 import { COMPOSE_PRESETS, detectPresetForHost } from '@/core/compose-presets';
 import { createTranslator, localizeDirectionName, localizeProfileLabel, localizeProviderName } from '@/core/i18n';
@@ -521,5 +529,78 @@ describe('Paraline streaming LLM calls', () => {
         { top: 260, left: 260 }, // 2: BR
       ]),
     ).toEqual([0, 1, 2]);
+  });
+
+  it('computes X tweet impression velocity, Golden Reply Window, and viral score accurately', () => {
+    const now = Date.UTC(2026, 11, 19, 12, 0, 0);
+    // 1 hour old, 15,000 views -> 15k/h viral + Golden Reply Window
+    const hot = computeTweetMetrics(
+      { createdAtMs: now - 3_600_000, views: 15_000, likes: 450, retweets: 120, replies: 40, bookmarks: 110, quotes: 15 },
+      now,
+    );
+    expect(hot).not.toBeNull();
+    expect(hot!.tier).toBe('viral');
+    expect(hot!.isGoldenWindow).toBe(true);
+    expect(hot!.viewsPerHour).toBeCloseTo(15_000, 0);
+    expect(hot!.viralScore).toBeGreaterThan(45);
+
+    // 10 hours old, 150,000 views -> 15k/h viral, NOT Golden Window (too old)
+    const oldViral = computeTweetMetrics(
+      { createdAtMs: now - 10 * 3_600_000, views: 150_000, likes: 2000, retweets: 300, replies: 80, bookmarks: 400, quotes: 20 },
+      now,
+    );
+    expect(oldViral!.tier).toBe('viral');
+    expect(oldViral!.isGoldenWindow).toBe(false);
+
+    // 2 hours old, 500 views -> 250/h normal, NOT Golden Window
+    const slow = computeTweetMetrics(
+      { createdAtMs: now - 2 * 3_600_000, views: 500, likes: 12, retweets: 1, replies: 0, bookmarks: 2, quotes: 0 },
+      now,
+    );
+    expect(slow!.tier).toBe('normal');
+    expect(slow!.isGoldenWindow).toBe(false);
+  });
+
+  it('strips tracking parameters, expands t.co links, upgrades pbs.twimg images, and formats tweet/thread Markdown', () => {
+    expect(stripTrackingParams('https://x.com/elonmusk/status/123456?s=20&t=abcXYZ')).toBe(
+      'https://x.com/elonmusk/status/123456',
+    );
+    expect(stripTrackingParams('https://example.com/post?id=42&utm_source=twitter&fbclid=xyz')).toBe(
+      'https://example.com/post?id=42',
+    );
+    expect(toOrigTwitterImageUrl('https://pbs.twimg.com/media/ABC123?format=jpg&name=medium')).toBe(
+      'https://pbs.twimg.com/media/ABC123?format=jpg&name=orig',
+    );
+    expect(toOrigTwitterImageUrl('https://pbs.twimg.com/media/ABC123.png')).toBe(
+      'https://pbs.twimg.com/media/ABC123?format=png&name=orig',
+    );
+
+    const urlMap = new Map([['https://t.co/abc123', 'https://example.com/demo?utm_medium=social']]);
+    expect(expandShortUrlsInText('Check https://t.co/abc123 out https://t.co/media999', urlMap)).toBe(
+      'Check https://example.com/demo out',
+    );
+
+    const md = formatTweetMarkdown({
+      authorName: 'Alice',
+      authorHandle: 'alice_dev',
+      url: 'https://x.com/alice_dev/status/100?s=20',
+      text: 'Shipping v0.5.0 today!',
+      translation: '今天发布 v0.5.0！',
+      quote: { authorName: 'Bob', authorHandle: 'bob', text: 'Congrats!' },
+    });
+    expect(md).toContain('**Alice** (@alice_dev)');
+    expect(md).toContain('https://x.com/alice_dev/status/100');
+    expect(md).not.toContain('s=20');
+    expect(md).toContain('> 今天发布 v0.5.0！');
+    expect(md).toContain('> **Bob** (@bob)');
+
+    const threadMd = formatThreadMarkdown([
+      { authorName: 'Alice', authorHandle: 'alice_dev', url: 'https://x.com/alice_dev/status/1', text: 'Part 1' },
+      { authorName: 'Alice', authorHandle: 'alice_dev', url: 'https://x.com/alice_dev/status/2', text: 'Part 2', translation: '第二部分' },
+    ]);
+    expect(threadMd).toContain('# Thread by Alice (@alice_dev)');
+    expect(threadMd).toContain('### 1/2');
+    expect(threadMd).toContain('### 2/2');
+    expect(threadMd).toContain('> 第二部分');
   });
 });

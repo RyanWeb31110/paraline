@@ -894,6 +894,78 @@ export function OptionsApp() {
                     </label>
 
                     <label class="flex items-center justify-between text-sm cursor-pointer">
+                      <span>{t('enableXViralMonitor')}</span>
+                      <input
+                        type="checkbox"
+                        class="accent-indigo-600 w-4 h-4"
+                        checked={settings.xComposer.viralMonitor}
+                        onChange={() =>
+                          void commit({
+                            ...settings,
+                            xComposer: {
+                              ...settings.xComposer,
+                              viralMonitor: !settings.xComposer.viralMonitor,
+                            },
+                          })
+                        }
+                      />
+                    </label>
+
+                    <label class="flex items-center justify-between text-sm cursor-pointer">
+                      <span>{t('enableXTweetTools')}</span>
+                      <input
+                        type="checkbox"
+                        class="accent-indigo-600 w-4 h-4"
+                        checked={settings.xComposer.tweetTools}
+                        onChange={() =>
+                          void commit({
+                            ...settings,
+                            xComposer: {
+                              ...settings.xComposer,
+                              tweetTools: !settings.xComposer.tweetTools,
+                            },
+                          })
+                        }
+                      />
+                    </label>
+
+                    <label class="flex items-center justify-between text-sm cursor-pointer">
+                      <span>{t('enableXCleanLinks')}</span>
+                      <input
+                        type="checkbox"
+                        class="accent-indigo-600 w-4 h-4"
+                        checked={settings.xComposer.cleanLinks}
+                        onChange={() =>
+                          void commit({
+                            ...settings,
+                            xComposer: {
+                              ...settings.xComposer,
+                              cleanLinks: !settings.xComposer.cleanLinks,
+                            },
+                          })
+                        }
+                      />
+                    </label>
+
+                    <label class="flex items-center justify-between text-sm cursor-pointer">
+                      <span>{t('enableXImageLightbox')}</span>
+                      <input
+                        type="checkbox"
+                        class="accent-indigo-600 w-4 h-4"
+                        checked={settings.xComposer.imageLightbox}
+                        onChange={() =>
+                          void commit({
+                            ...settings,
+                            xComposer: {
+                              ...settings.xComposer,
+                              imageLightbox: !settings.xComposer.imageLightbox,
+                            },
+                          })
+                        }
+                      />
+                    </label>
+
+                    <label class="flex items-center justify-between text-sm cursor-pointer">
                       <span>{t('enableGoogleFallback')}</span>
                       <input
                         type="checkbox"
