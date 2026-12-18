@@ -19,8 +19,12 @@ const BADGE_CSS = `
   :host {
     display: inline-flex;
     align-items: center;
+    align-self: center;
     vertical-align: middle;
-    margin-left: 6px;
+    margin-left: auto;
+    margin-right: 6px;
+    padding-left: 8px;
+    flex-shrink: 0;
     position: relative;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
     line-height: 1;
@@ -98,7 +102,7 @@ const BADGE_CSS = `
   .plx-vm-tip {
     display: none;
     position: absolute;
-    left: 0;
+    right: 0;
     top: calc(100% + 6px);
     z-index: 2147483640;
     min-width: 210px;
@@ -545,6 +549,55 @@ function parseDomViewsForArticle(article: HTMLElement): number {
   return 0;
 }
 
+function findHeaderRightAnchor(
+  article: HTMLElement,
+  timeLink: HTMLAnchorElement,
+): { target: HTMLElement; position: 'beforebegin' | 'beforeend' } {
+  // 1. Classic X: [data-testid="caret"] in the top-right of the tweet header
+  let rightBtn: HTMLElement | null = article.querySelector<HTMLElement>('[data-testid="caret"]');
+  if (rightBtn && rightBtn.closest('article') !== article) rightBtn = null;
+
+  // 2. Find the header flex row containing both `timeLink` and the right-hand action button ("...")
+  let headerRow: HTMLElement | null = null;
+  let cur: HTMLElement | null = timeLink.parentElement;
+  for (let i = 0; cur && cur !== article && i < 6; i++, cur = cur.parentElement) {
+    if (cur.querySelector('[role="group"], div[lang][dir="auto"], p[lang][dir="auto"], [data-testid="tweetText"]')) {
+      break;
+    }
+    if (rightBtn && cur.contains(rightBtn)) {
+      headerRow = cur;
+      break;
+    }
+    if (!rightBtn) {
+      const btns = [...cur.querySelectorAll<HTMLButtonElement>('button')].filter(
+        (b) => !b.closest('[data-paraline-ignore]') && b.closest('article') === article,
+      );
+      if (btns.length > 0) {
+        rightBtn = btns[btns.length - 1];
+        headerRow = cur;
+        break;
+      }
+    }
+  }
+
+  if (rightBtn && headerRow) {
+    // Ascend from `rightBtn` to its direct child inside `headerRow` (e.g. wrapper holding Grok + "..." buttons)
+    let rightSlot: HTMLElement = rightBtn;
+    while (rightSlot.parentElement && rightSlot.parentElement !== headerRow) {
+      if (rightSlot.parentElement.contains(timeLink)) break;
+      rightSlot = rightSlot.parentElement;
+    }
+    return { target: rightSlot, position: 'beforebegin' };
+  }
+
+  // Fallback (e.g. nested quote tweet without a "..." button): append to the end of the quote header row
+  let quoteRow: HTMLElement = timeLink.parentElement || timeLink;
+  if (quoteRow.parentElement && quoteRow.parentElement !== article && !quoteRow.parentElement.querySelector('div[lang][dir="auto"], [data-testid="tweetText"]')) {
+    quoteRow = quoteRow.parentElement;
+  }
+  return { target: quoteRow, position: 'beforeend' };
+}
+
 function findBookmarkButton(article: HTMLElement): HTMLButtonElement | null {
   const direct = article.querySelector<HTMLButtonElement>('[data-testid="bookmark"], [data-testid="removeBookmark"]');
   if (direct && direct.closest('article') === article) return direct;
@@ -791,7 +844,8 @@ export class XViralMonitor {
         style.textContent = BADGE_CSS;
         const mount = document.createElement('span');
         shadow.append(style, mount);
-        info.timeLink.insertAdjacentElement('afterend', host);
+        const anchor = findHeaderRightAnchor(article, info.timeLink);
+        anchor.target.insertAdjacentElement(anchor.position, host);
         state = { host, mount, id: info.id };
         this.badgeByArticle.set(article, state);
         this.mountedBadges.add(host);
