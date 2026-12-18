@@ -556,25 +556,36 @@ function findTopMoreButton(article: HTMLElement): HTMLElement | null {
   const actionGroups = new Set(
     [...article.querySelectorAll<HTMLElement>('[role="group"]')].filter((g) => g.closest('article') === article),
   );
-  const btns = [...article.querySelectorAll<HTMLButtonElement>('button')].filter((b) => {
+  const artRect = article.getBoundingClientRect();
+
+  const candidates = [...article.querySelectorAll<HTMLButtonElement>('button')].filter((b) => {
     if (b.closest('[data-paraline-ignore]')) return false;
     if (b.closest('article') !== article) return false;
     for (const g of actionGroups) {
       if (g.contains(b)) return false;
     }
-    return true;
+    const r = b.getBoundingClientRect();
+    // Must be visible and located in the top header band of the tweet
+    if (r.width === 0 && r.height === 0) return true; // allow JSDOM/unlaid-out fallback
+    return r.top - artRect.top <= 88;
   });
-  const byAria = btns.find((b) => /^(?:more|更多|もっと見る|더 보기)$/i.test((b.getAttribute('aria-label') || '').trim()));
-  if (byAria) return byAria;
-  return btns.find((b) => !b.textContent?.trim() && Boolean(b.querySelector('svg'))) || null;
+
+  if (candidates.length === 0) return null;
+
+  // Prefer the rightmost button matching a localized "More" aria-label
+  const byAria = candidates.filter((b) => /more|更多|もっと見る|더 보기/i.test((b.getAttribute('aria-label') || '').trim()));
+  const pool = byAria.length > 0 ? byAria : candidates.filter((b) => !b.textContent?.trim() && Boolean(b.querySelector('svg')));
+  if (pool.length === 0) return null;
+
+  // Always pick the visually rightmost button in the top header band
+  pool.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right);
+  return pool[0];
 }
 
 function findHeaderRightAnchor(
   article: HTMLElement,
   timeLink: HTMLAnchorElement,
 ): { target: HTMLElement; position: 'beforebegin' | 'beforeend' } {
-  // 1. Always try to place flush-right before the tweet's top-right "..." More button
-  //    (works for both timeline tweets AND focal tweets on /status/ detail pages where timeLink is below the text)
   const rightBtn = findTopMoreButton(article);
   if (rightBtn) {
     let headerRow: HTMLElement | null = rightBtn.parentElement;
@@ -594,7 +605,7 @@ function findHeaderRightAnchor(
     return { target: rightBtn, position: 'beforebegin' };
   }
 
-  // 2. Fallback (e.g. nested quote tweet without a "..." button): append to the right end of the header/meta row
+  // Fallback (nested quote tweet without a "..." button): append flush-right at the end of the quote header row
   let quoteRow: HTMLElement = timeLink.parentElement || timeLink;
   if (
     quoteRow.parentElement &&
@@ -843,6 +854,9 @@ export class XViralMonitor {
         const host = document.createElement('span');
         host.className = 'plx-vm-host';
         host.setAttribute('data-paraline-ignore', '1');
+        // Inline host styles beat Tailwind Preflight (* { margin: 0 }) which overrides Shadow DOM :host rules
+        host.style.cssText =
+          'display:inline-flex;align-items:center;align-self:center;margin-left:auto;margin-right:4px;padding-left:6px;flex-shrink:0;position:relative;z-index:2;';
         host.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();

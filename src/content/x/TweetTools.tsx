@@ -712,6 +712,7 @@ export class XTweetTools {
         const host = document.createElement('div');
         host.className = 'plx-tl-host';
         host.setAttribute('data-paraline-ignore', '1');
+        host.style.cssText = 'display:inline-flex;align-items:center;align-self:center;margin-left:4px;flex-shrink:0;';
         host.addEventListener('click', (e) => e.stopPropagation());
         host.addEventListener('mousedown', (e) => e.stopPropagation());
 

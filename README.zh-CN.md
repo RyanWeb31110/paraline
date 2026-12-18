@@ -110,7 +110,7 @@ git clone https://github.com/RyanWeb31110/paraline.git
 cd paraline
 pnpm install
 pnpm run build     # 构建扩展到 dist/
-pnpm run zip       # 打包商店上传包 release/paraline-v0.5.4.zip
+pnpm run zip       # 打包商店上传包 release/paraline-v0.5.5.zip
 pnpm run test      # 运行单元测试
 pnpm test:extension # 用 Playwright Chromium 或通过 CHROMIUM_PATH 指定 Chrome for Testing
 ```
