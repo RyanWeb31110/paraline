@@ -856,7 +856,7 @@ export class XViralMonitor {
         host.setAttribute('data-paraline-ignore', '1');
         // Inline host styles beat Tailwind Preflight (* { margin: 0 }) which overrides Shadow DOM :host rules
         host.style.cssText =
-          'display:inline-flex;align-items:center;align-self:center;margin-left:auto;margin-right:4px;padding-left:6px;flex-shrink:0;position:relative;z-index:2;';
+          'display:inline-flex;align-items:center;align-self:center;margin-left:auto;margin-right:4px;padding-left:6px;flex-shrink:0;position:relative;z-index:20;pointer-events:auto;';
         host.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();

@@ -341,6 +341,27 @@ function guessMediaExt(item: XTweetMediaItem): string {
   return 'jpg';
 }
 
+async function copyTextWithFallback(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
 export async function triggerDirectDownload(url: string, filename: string): Promise<void> {
   try {
     const resp = await fetch(url, { mode: 'cors', credentials: 'omit' });
@@ -401,7 +422,11 @@ function TweetToolBarView(props: ToolBarProps) {
         class={`plx-tl-btn${props.mdDone ? ' done' : ''}`}
         title={mdTip}
         aria-label={mdTip}
-        onClick={props.onCopyMd}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          props.onCopyMd();
+        }}
       >
         {props.mdDone ? (
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
@@ -418,7 +443,11 @@ function TweetToolBarView(props: ToolBarProps) {
           class={`plx-tl-btn${props.threadDone ? ' done' : ''}`}
           title={threadTip}
           aria-label={threadTip}
-          onClick={props.onCopyThread}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            props.onCopyThread();
+          }}
         >
           {props.threadDone ? (
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
@@ -447,7 +476,11 @@ function TweetToolBarView(props: ToolBarProps) {
           title={mediaTip}
           aria-label={mediaTip}
           disabled={props.dlState === 'busy'}
-          onClick={props.onDownloadMedia}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            props.onDownloadMedia();
+          }}
         >
           {props.dlState === 'done' ? (
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
@@ -622,34 +655,30 @@ export class XTweetTools {
         dlState={slot.dlState}
         onCopyMd={() => {
           const md = formatTweetMarkdown(buildMarkdownInputForArticle(slot.article, slot.statusId, slot.handle));
-          navigator.clipboard
-            .writeText(md)
-            .then(() => {
-              slot.mdDone = true;
+          void copyTextWithFallback(md).then((ok) => {
+            if (!ok) return;
+            slot.mdDone = true;
+            this.renderSlot(slot);
+            window.setTimeout(() => {
+              slot.mdDone = false;
               this.renderSlot(slot);
-              window.setTimeout(() => {
-                slot.mdDone = false;
-                this.renderSlot(slot);
-              }, 1800);
-            })
-            .catch(() => {});
+            }, 1800);
+          });
         }}
         onCopyThread={() => {
           const items = this.collectThreadArticles(slot);
           if (items.length < 2) return;
           const inputs = items.map((it) => buildMarkdownInputForArticle(it.article, it.statusId, it.handle));
           const md = formatThreadMarkdown(inputs);
-          navigator.clipboard
-            .writeText(md)
-            .then(() => {
-              slot.threadDone = true;
+          void copyTextWithFallback(md).then((ok) => {
+            if (!ok) return;
+            slot.threadDone = true;
+            this.renderSlot(slot);
+            window.setTimeout(() => {
+              slot.threadDone = false;
               this.renderSlot(slot);
-              window.setTimeout(() => {
-                slot.threadDone = false;
-                this.renderSlot(slot);
-              }, 2000);
-            })
-            .catch(() => {});
+            }, 2000);
+          });
         }}
         onDownloadMedia={() => {
           const list = this.getMediaForSlot(slot);
@@ -712,9 +741,12 @@ export class XTweetTools {
         const host = document.createElement('div');
         host.className = 'plx-tl-host';
         host.setAttribute('data-paraline-ignore', '1');
-        host.style.cssText = 'display:inline-flex;align-items:center;align-self:center;margin-left:4px;flex-shrink:0;';
+        // Must set position:relative + high z-index so X's stretched overlay <a href="/status/..."> never covers our buttons
+        host.style.cssText =
+          'display:inline-flex;align-items:center;align-self:center;margin-left:4px;flex-shrink:0;position:relative;z-index:20;pointer-events:auto;';
         host.addEventListener('click', (e) => e.stopPropagation());
         host.addEventListener('mousedown', (e) => e.stopPropagation());
+        host.addEventListener('pointerdown', (e) => e.stopPropagation());
 
         const shadow = host.attachShadow({ mode: 'open' });
         const style = document.createElement('style');
