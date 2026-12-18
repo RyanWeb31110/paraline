@@ -1,7 +1,7 @@
 import { render } from 'preact';
 import { createTranslator } from '@/core/i18n';
 import type { AppSettings, UiLang } from '@/core/types';
-import { extractTweetText, type XTheme } from './TweetTranslator';
+import { extractCardText, extractTweetText, type XTheme } from './TweetTranslator';
 import { findTweetArticles, findTweetTextElements } from './xDom';
 import { xTweetStore, type XTweetMediaItem, type XTweetRecord } from './xStore';
 import {
@@ -145,6 +145,105 @@ function extractDomMedia(article: HTMLElement): XTweetMediaItem[] {
   return out;
 }
 
+function extractDomLongformMarkdown(article: HTMLElement): { markdown: string; hasTranslations: boolean } | null {
+  const readView =
+    article.querySelector<HTMLElement>('[data-testid="twitterArticleReadView"]') ||
+    article.querySelector<HTMLElement>('[data-testid="longformRichTextComponent"]') ||
+    article;
+
+  const draftBlocks = [...readView.querySelectorAll<HTMLElement>('[data-block="true"]')].filter(
+    (b) => !b.closest('[contenteditable="true"]') && b.closest('article') === article,
+  );
+  const titleEl =
+    article.querySelector<HTMLElement>('[data-testid="twitter-article-title"]') ||
+    (draftBlocks.length >= 2 ? article.querySelector<HTMLElement>('h1') : null);
+
+  // Also detect New Tailwind X Article pages rendered with semantic <h1> + multiple <p>/<h2>/<li> inside <article>
+  let blocks: HTMLElement[] = draftBlocks;
+  if (blocks.length === 0) {
+    const richSemantic = [...readView.querySelectorAll<HTMLElement>('h1, h2, h3, h4, p, li, blockquote, pre')].filter(
+      (el) =>
+        el.closest('article') === article &&
+        !el.closest('[data-paraline-ignore], [role="group"], [contenteditable="true"]') &&
+        !el.querySelector('p, h1, h2, h3, ul, ol, article'),
+    );
+    if (richSemantic.length >= 3 || (titleEl && richSemantic.length >= 1)) {
+      blocks = richSemantic;
+    }
+  }
+
+  if (!titleEl && blocks.length < 2) return null;
+
+  const lines: string[] = [];
+  let hasTranslations = false;
+  const seenEls = new Set<HTMLElement>();
+
+  const appendBlockTrans = (el: HTMLElement) => {
+    const next = el.nextElementSibling;
+    if (next && next.classList.contains('plx-art-trans')) {
+      const tr = (next.textContent || '').trim();
+      if (tr) {
+        hasTranslations = true;
+        lines.push(
+          tr
+            .split('\n')
+            .map((l) => `> ${l}`)
+            .join('\n'),
+        );
+        lines.push('');
+      }
+    }
+  };
+
+  if (titleEl && titleEl.closest('article') === article) {
+    seenEls.add(titleEl);
+    const titleTxt = extractTweetText(titleEl);
+    if (titleTxt) {
+      lines.push(`# ${titleTxt}`, '');
+      appendBlockTrans(titleEl);
+    }
+  }
+
+  for (const el of blocks) {
+    if (seenEls.has(el)) continue;
+    seenEls.add(el);
+
+    if (el.tagName === 'PRE' || el.classList.contains('longform-code-block')) {
+      const code = (el.textContent || '').trim();
+      if (code) lines.push('```', code, '```', '');
+      continue;
+    }
+
+    const txt = extractTweetText(el);
+    if (!txt) continue;
+
+    const tag = el.tagName;
+    if (tag === 'H1' || el.classList.contains('longform-header-one')) {
+      lines.push(`# ${txt}`, '');
+    } else if (tag === 'H2' || el.classList.contains('longform-header-two')) {
+      lines.push(`## ${txt}`, '');
+    } else if (tag === 'H3' || tag === 'H4') {
+      lines.push(`### ${txt}`, '');
+    } else if (tag === 'BLOCKQUOTE' || el.closest('blockquote')) {
+      lines.push(txt.split('\n').map((l) => `> ${l}`).join('\n'), '');
+    } else if (tag === 'LI' || el.closest('li')) {
+      lines.push(`- ${txt}`);
+    } else {
+      lines.push(txt, '');
+    }
+    appendBlockTrans(el);
+  }
+
+  const markdown = lines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  return markdown.length >= 20 ? { markdown, hasTranslations } : null;
+}
+
+function isBareArticleLinkText(text: string): boolean {
+  const s = text.trim();
+  if (!s) return true;
+  return /^https?:\/\/(?:x|twitter)\.com\/i\/article\/\d+\S*$/i.test(s);
+}
+
 function buildMarkdownInputForArticle(article: HTMLElement, statusId: string, fallbackHandle: string): TweetMarkdownInput {
   const rec = xTweetStore.get(statusId);
   const urlMap = xTweetStore.getUrlMap();
@@ -154,8 +253,37 @@ function buildMarkdownInputForArticle(article: HTMLElement, statusId: string, fa
 
   const textEl = getOwnTweetTextEl(article);
   const rawText = rec?.fullText || (textEl ? extractTweetText(textEl) : '');
-  const text = expandShortUrlsInText(rawText, urlMap, true);
-  const translation = getVisibleTranslationForArticle(article);
+  let text = expandShortUrlsInText(rawText, urlMap, true);
+  let translation = getVisibleTranslationForArticle(article);
+
+  // X Article support:
+  // 1) If viewing the full X Article in DOM (especially with Paraline block translations), extract structured Markdown
+  // 2) Else if GraphQL captured the full ArticleByTweetId content_state, use its complete Markdown
+  // 3) Else if text is only a bare https://x.com/i/article/... link on a timeline preview card, include card title/excerpt
+  const domArticle = extractDomLongformMarkdown(article);
+  let gqlArticleMd = rec?.articleMarkdown?.trim() || '';
+  if (gqlArticleMd && rec?.articleTitle && !gqlArticleMd.startsWith(`# ${rec.articleTitle}`)) {
+    gqlArticleMd = `# ${rec.articleTitle}\n\n${gqlArticleMd}`;
+  }
+  if (domArticle && (domArticle.hasTranslations || domArticle.markdown.length >= gqlArticleMd.length)) {
+    const leadIn = !isBareArticleLinkText(text) ? `${text}\n\n` : '';
+    text = `${leadIn}${domArticle.markdown}`.trim();
+    if (domArticle.hasTranslations) translation = '';
+  } else if (gqlArticleMd) {
+    const leadIn = !isBareArticleLinkText(text) ? `${text}\n\n` : '';
+    text = `${leadIn}${gqlArticleMd}`.trim();
+  } else if (isBareArticleLinkText(text)) {
+    const cardEl =
+      article.querySelector<HTMLElement>('[data-testid="twitterArticlePreview"], [data-testid="articlePreview"], [data-testid="card.wrapper"], a[href*="/article/"]') ||
+      null;
+    if (cardEl && cardEl.closest('article') === article) {
+      const cardText = extractCardText(cardEl);
+      if (cardText.length >= 12) {
+        text = text ? `${cardText}\n\n${text}` : cardText;
+      }
+    }
+  }
+
   const media = rec?.media?.length ? rec.media : extractDomMedia(article);
 
   let quote: TweetMarkdownInput['quote'];

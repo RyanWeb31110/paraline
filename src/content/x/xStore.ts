@@ -32,6 +32,8 @@ export interface XTweetRecord {
   inReplyToScreenName?: string;
   quotedTweetId?: string;
   isLongNote?: boolean;
+  articleTitle?: string;
+  articleMarkdown?: string;
   urls: XTweetUrlEntity[];
   media: XTweetMediaItem[];
   capturedAtMs: number;
@@ -86,6 +88,11 @@ class XTweetDataStore {
             replies: Math.max(rec.replies || 0, prev.replies || 0),
             quotes: Math.max(rec.quotes || 0, prev.quotes || 0),
             fullText: rec.fullText && rec.fullText.length >= (prev.fullText?.length || 0) ? rec.fullText : prev.fullText,
+            articleTitle: rec.articleTitle || prev.articleTitle,
+            articleMarkdown:
+              rec.articleMarkdown && rec.articleMarkdown.length >= (prev.articleMarkdown?.length || 0)
+                ? rec.articleMarkdown
+                : prev.articleMarkdown,
             urls: rec.urls?.length ? rec.urls : prev.urls,
             media: rec.media?.length ? rec.media : prev.media,
           }

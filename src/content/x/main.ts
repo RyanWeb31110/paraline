@@ -303,6 +303,10 @@
     const quotedRes = unwrapTweetNode(node.quoted_status_result?.result || node.quoted_result?.result);
     const quotedTweetId = quotedRes ? resolveTweetId(quotedRes) || undefined : undefined;
 
+    // Embedded X Article metadata/content (if present on Tweet node)
+    const artRes: AnyObj = node.article?.article_results?.result || {};
+    const artExtracted = extractArticleEntity(artRes);
+
     return {
       id,
       authorName,
@@ -321,16 +325,106 @@
       inReplyToScreenName: legacy.in_reply_to_screen_name ? String(legacy.in_reply_to_screen_name) : undefined,
       quotedTweetId,
       isLongNote,
+      articleTitle: artExtracted?.title || undefined,
+      articleMarkdown: artExtracted?.markdown || undefined,
       urls,
       media,
       capturedAtMs: Date.now(),
     };
   }
 
-  function scanGraphQLPayload(root: unknown): AnyObj[] {
+  function extractArticleEntity(ent: AnyObj): { title: string; markdown: string } | null {
+    if (!ent || typeof ent !== 'object') return null;
+    const title = String(ent.title || '').trim();
+    const blocks: AnyObj[] = Array.isArray(ent.content_state?.blocks) ? ent.content_state.blocks : [];
+    if (!title && blocks.length === 0) {
+      const preview = String(ent.preview_text || '').trim();
+      return preview ? { title: '', markdown: preview } : null;
+    }
+
+    const mdLines: string[] = [];
+    if (title) mdLines.push(`# ${title}`, '');
+
+    let orderedIdx = 0;
+    let inCode = false;
+    const flushCodeClose = () => {
+      if (inCode) {
+        mdLines.push('```', '');
+        inCode = false;
+      }
+    };
+
+    for (const blk of blocks) {
+      if (!blk || typeof blk !== 'object') continue;
+      const type = String(blk.type || 'unstyled');
+      const rawText = String(blk.text || '');
+      const trimmed = rawText.trim();
+
+      if (type === 'code-block') {
+        orderedIdx = 0;
+        if (!inCode) {
+          mdLines.push('```');
+          inCode = true;
+        }
+        mdLines.push(rawText);
+        continue;
+      }
+      flushCodeClose();
+
+      if (type === 'atomic' || !trimmed) {
+        orderedIdx = 0;
+        continue;
+      }
+
+      if (type === 'header-one') {
+        orderedIdx = 0;
+        mdLines.push(`# ${trimmed}`, '');
+      } else if (type === 'header-two') {
+        orderedIdx = 0;
+        mdLines.push(`## ${trimmed}`, '');
+      } else if (type === 'header-three') {
+        orderedIdx = 0;
+        mdLines.push(`### ${trimmed}`, '');
+      } else if (type === 'blockquote') {
+        orderedIdx = 0;
+        mdLines.push(trimmed.split('\n').map((l) => `> ${l}`).join('\n'), '');
+      } else if (type === 'unordered-list-item') {
+        orderedIdx = 0;
+        mdLines.push(`- ${trimmed}`);
+      } else if (type === 'ordered-list-item') {
+        orderedIdx += 1;
+        mdLines.push(`${orderedIdx}. ${trimmed}`);
+      } else {
+        if (orderedIdx > 0) mdLines.push('');
+        orderedIdx = 0;
+        mdLines.push(trimmed, '');
+      }
+    }
+    flushCodeClose();
+
+    const markdown = mdLines.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+    if (!markdown && !title) return null;
+    return { title, markdown };
+  }
+
+  function extractRestIdFromUrl(url: string): string {
+    try {
+      const u = /^https?:\/\//i.test(url) ? new URL(url) : new URL(url, location.origin);
+      const vars = u.searchParams.get('variables');
+      if (vars) {
+        const parsed = JSON.parse(vars) as AnyObj;
+        const rid = parsed.restId || parsed.tweetId || parsed.focalTweetId;
+        if (rid && /^\d{6,}$/.test(String(rid))) return String(rid);
+      }
+    } catch {}
+    return '';
+  }
+
+  function scanGraphQLPayload(root: unknown, sourceUrl = ''): AnyObj[] {
     const out = new Map<string, AnyObj>();
     const stack: unknown[] = [root];
     const visited = new Set<object>();
+    let standaloneArticle: { title: string; markdown: string } | null = null;
 
     while (stack.length > 0) {
       const cur = stack.pop();
@@ -344,6 +438,14 @@
       }
 
       const obj = cur as AnyObj;
+      // Standalone ArticleByTweetId payload (ArticleEntity with content_state.blocks)
+      if ((obj.__typename === 'ArticleEntity' || obj.content_state?.blocks) && Array.isArray(obj.content_state?.blocks)) {
+        const art = extractArticleEntity(obj);
+        if (art && art.markdown.length > (standaloneArticle?.markdown.length || 0)) {
+          standaloneArticle = art;
+        }
+      }
+
       // If this node looks like a tweet result, extract it AND keep traversing for retweets/quotes
       if (
         obj.__typename === 'Tweet' ||
@@ -361,14 +463,68 @@
       }
     }
 
+    // Bind standalone ArticleByTweetId response back to its parent tweet restId
+    if (standaloneArticle && standaloneArticle.markdown) {
+      const urlTweetId = extractRestIdFromUrl(sourceUrl);
+      if (urlTweetId) {
+        const existing = out.get(urlTweetId) || capturedById.get(urlTweetId);
+        if (existing) {
+          out.set(urlTweetId, {
+            ...existing,
+            articleTitle: standaloneArticle.title || existing.articleTitle,
+            articleMarkdown: standaloneArticle.markdown,
+          });
+        } else {
+          out.set(urlTweetId, {
+            id: urlTweetId,
+            authorName: '',
+            authorHandle: '',
+            createdAtMs: snowflakeToMs(urlTweetId),
+            views: 0,
+            bookmarks: 0,
+            likes: 0,
+            retweets: 0,
+            replies: 0,
+            quotes: 0,
+            fullText: '',
+            articleTitle: standaloneArticle.title || undefined,
+            articleMarkdown: standaloneArticle.markdown,
+            urls: [],
+            media: [],
+            capturedAtMs: Date.now(),
+          });
+        }
+      }
+    }
+
     return [...out.values()];
   }
 
   function publishRecords(records: AnyObj[]) {
     if (records.length === 0) return;
+    const mergedBatch: AnyObj[] = [];
     for (const rec of records) {
-      if (capturedById.has(rec.id)) capturedById.delete(rec.id);
-      capturedById.set(rec.id, rec);
+      const prev = capturedById.get(rec.id);
+      const merged = prev
+        ? {
+            ...prev,
+            ...rec,
+            authorName: rec.authorName || prev.authorName,
+            authorHandle: rec.authorHandle || prev.authorHandle,
+            fullText:
+              rec.fullText && rec.fullText.length >= (prev.fullText?.length || 0) ? rec.fullText : prev.fullText,
+            articleTitle: rec.articleTitle || prev.articleTitle,
+            articleMarkdown:
+              rec.articleMarkdown && rec.articleMarkdown.length >= (prev.articleMarkdown?.length || 0)
+                ? rec.articleMarkdown
+                : prev.articleMarkdown,
+            urls: rec.urls?.length ? rec.urls : prev.urls,
+            media: rec.media?.length ? rec.media : prev.media,
+          }
+        : rec;
+      if (prev) capturedById.delete(rec.id);
+      capturedById.set(rec.id, merged);
+      mergedBatch.push(merged);
     }
     while (capturedById.size > MAX_BUFFER) {
       const first = capturedById.keys().next().value;
@@ -376,7 +532,7 @@
       capturedById.delete(first);
     }
     try {
-      document.dispatchEvent(new CustomEvent('paraline:x-tweets', { detail: JSON.stringify(records) }));
+      document.dispatchEvent(new CustomEvent('paraline:x-tweets', { detail: JSON.stringify(mergedBatch) }));
     } catch {}
   }
 
@@ -385,12 +541,20 @@
     return /\/(?:i\/api\/)?(?:graphql|2\/timeline|2\/search|2\/notifications|1\.1\/statuses)\//i.test(url);
   }
 
-  function handleJsonText(text: string) {
+  function handleJsonText(text: string, sourceUrl = '') {
     if (!text || text.length < 40) return;
-    if (!text.includes('rest_id') && !text.includes('full_text') && !text.includes('bookmark_count')) return;
+    if (
+      !text.includes('rest_id') &&
+      !text.includes('full_text') &&
+      !text.includes('bookmark_count') &&
+      !text.includes('content_state') &&
+      !text.includes('ArticleEntity')
+    ) {
+      return;
+    }
     try {
       const data = JSON.parse(text);
-      const records = scanGraphQLPayload(data);
+      const records = scanGraphQLPayload(data, sourceUrl);
       if (records.length > 0) publishRecords(records);
     } catch {}
   }
@@ -420,7 +584,7 @@
             resp
               .clone()
               .text()
-              .then(handleJsonText)
+              .then((t) => handleJsonText(t, url))
               .catch(() => {});
           })
           .catch(() => {});
@@ -445,9 +609,9 @@
           try {
             if (this.status >= 200 && this.status < 300) {
               if (!this.responseType || this.responseType === 'text') {
-                handleJsonText(this.responseText);
+                handleJsonText(this.responseText, reqUrl);
               } else if (this.responseType === 'json' && this.response) {
-                const records = scanGraphQLPayload(this.response);
+                const records = scanGraphQLPayload(this.response, reqUrl);
                 if (records.length > 0) publishRecords(records);
               }
             }
