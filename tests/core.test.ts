@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { encodeWavPcm16 } from '@/content/x/audioExtract';
 import { hasOrderChanged, isRemoveButtonLabel, reorderItems, sortIndicesByVisualOrder } from '@/content/x/MediaReorder';
 import { isNoiseCardLine, isTranslatableTweet } from '@/content/x/TweetTranslator';
 import {
@@ -13,6 +14,13 @@ import {
 } from '@/content/x/xUtils';
 import { makeCacheKey, makeProfileCacheTag } from '@/core/cache';
 import { COMPOSE_PRESETS, detectPresetForHost } from '@/core/compose-presets';
+import {
+  extractHashtagsFromText,
+  hasHashtagInText,
+  normalizeHashtag,
+  parseHashtagSuggestions,
+  toggleHashtagInText,
+} from '@/core/hashtags';
 import { createTranslator, localizeDirectionName, localizeProfileLabel, localizeProviderName } from '@/core/i18n';
 import { SUPPORTED_LANGS } from '@/core/languages';
 import { discoverEndpoint, streamBatchTranslate, streamComposeVariants } from '@/core/llm';
@@ -36,6 +44,7 @@ import {
   resolveProfile,
 } from '@/core/providers';
 import { DEFAULT_SHORTCUTS, formatShortcut, matchesShortcut } from '@/core/shortcuts';
+import { normalizeWhisperUrl, parseGeminiSubtitleJson, parseWebVtt } from '@/core/videoAsr';
 import {
   DEFAULT_COMPOSE_WHITELIST,
   isHostAllowedForComposeHint,
@@ -611,5 +620,127 @@ describe('Paraline streaming LLM calls', () => {
     expect(parseCompactCount('1,234 views')).toBe(1_234);
     expect(parseCompactCount('2.3M')).toBe(2_300_000);
     expect(snowflakeToMs('2133981701261189459')).toBeGreaterThan(1_700_000_000_000);
+  });
+
+  it('normalizes, parses, and losslessly toggles context-inferred X hashtags (ASCII & CJK)', () => {
+    expect(normalizeHashtag('Build In Public')).toBe('#BuildInPublic');
+    expect(normalizeHashtag('#独立开发,')).toBe('#独立开发');
+    expect(normalizeHashtag('#12345')).toBe('');
+
+    const raw = '```json\n[{"tag":"AI","category":"broad","reason":"高曝光大词"},{"tag":"#BuildInPublic","category":"niche","reason":"独立开发圈"},{"tag":"#ai","category":"broad","reason":"dup"},{"tag":"#Gemini","category":"entity","reason":"模型专词"}]\n```';
+    const parsed = parseHashtagSuggestions(raw, 'Testing something with #Gemini already');
+    expect(parsed.map((p) => p.tag)).toEqual(['#AI', '#BuildInPublic']);
+    expect(parsed[0].category).toBe('broad');
+    expect(parsed[1].reason).toBe('独立开发圈');
+
+    // Line-by-line fallback parser
+    const fallback = parseHashtagSuggestions('#开源 | niche | 开源项目\n#ChromeExtension | entity | 插件生态');
+    expect(fallback.map((p) => p.tag)).toEqual(['#开源', '#ChromeExtension']);
+
+    // Reasoning <think> block stripping & truncated JSON array fallback
+    const withThink = '<think>Let me analyze the tweet...</think>\n[{"tag":"#AI","category":"broad","reason":"大词"},{"tag":"#DevTools","category":"niche","reason":"工具"}';
+    expect(parseHashtagSuggestions(withThink).map((p) => p.tag)).toEqual(['#AI', '#DevTools']);
+
+    // Lossless toggle add -> append on same tag line -> remove cleanly
+    const t1 = toggleHashtagInText('Just shipped Paraline!', '#AI');
+    expect(t1).toBe('Just shipped Paraline!\n\n#AI');
+    expect(hasHashtagInText(t1, '#ai')).toBe(true);
+
+    const t2 = toggleHashtagInText(t1, '#BuildInPublic');
+    expect(t2).toBe('Just shipped Paraline!\n\n#AI #BuildInPublic');
+    expect(extractHashtagsFromText(t2)).toEqual(['#AI', '#BuildInPublic']);
+
+    const t3 = toggleHashtagInText(t2, '#AI');
+    expect(t3).toBe('Just shipped Paraline!\n\n#BuildInPublic');
+
+    const t4 = toggleHashtagInText(t3, '#BuildInPublic');
+    expect(t4).toBe('Just shipped Paraline!');
+  });
+
+  it('parses WebVTT cues, Gemini timed bilingual JSON, Whisper URLs, and 16-bit PCM WAV headers', () => {
+    const vtt = [
+      'WEBVTT',
+      '',
+      'NOTE comment block',
+      '',
+      '00:00:01.000 --> 00:00:03.500 align:start',
+      '<c>Hello &amp; welcome</c>',
+      '',
+      '00:00:03.600 --> 00:00:05.000',
+      'Hello &amp; welcome',
+      '',
+      '00:06.000 --> 00:09.250',
+      '<b>Second</b> line',
+    ].join('\n');
+    const vttCues = parseWebVtt(vtt);
+    expect(vttCues).toHaveLength(2);
+    expect(vttCues[0]).toEqual({ startMs: 1000, endMs: 5000, text: 'Hello & welcome' });
+    expect(vttCues[1]).toEqual({ startMs: 6000, endMs: 9250, text: 'Second line' });
+
+    const gemRaw =
+      '<think>analyzing audio...</think>\n```json\n[{"s":0.5,"e":3.2,"orig":"Welcome back","trans":"欢迎回来"},{"s":3.5,"e":6.0,"orig":"Let us build","trans":"让我们开始构建"}]\n```';
+    const gemCues = parseGeminiSubtitleJson(gemRaw);
+    expect(gemCues).toEqual([
+      { startMs: 500, endMs: 3200, orig: 'Welcome back', trans: '欢迎回来' },
+      { startMs: 3500, endMs: 6000, orig: 'Let us build', trans: '让我们开始构建' },
+    ]);
+
+    // Truncated JSON array salvage
+    const truncated = '[{"s":1,"e":3,"orig":"First","trans":"第一句"},{"s":4,"e":6,"orig":"Second","trans":"第二句"},{"s":7';
+    expect(parseGeminiSubtitleJson(truncated)).toHaveLength(2);
+
+    // Line-by-line fallback
+    expect(parseGeminiSubtitleJson('[00:01.5 - 00:04.0] Hello world || 你好世界')).toEqual([
+      { startMs: 1500, endMs: 4000, orig: 'Hello world', trans: '你好世界' },
+    ]);
+
+    expect(normalizeWhisperUrl('https://api.groq.com/openai/v1')).toBe(
+      'https://api.groq.com/openai/v1/audio/transcriptions',
+    );
+    expect(normalizeWhisperUrl('https://api.openai.com')).toBe(
+      'https://api.openai.com/v1/audio/transcriptions',
+    );
+    expect(normalizeWhisperUrl('https://api.siliconflow.cn/v1/audio/transcriptions/')).toBe(
+      'https://api.siliconflow.cn/v1/audio/transcriptions',
+    );
+
+    const wav = encodeWavPcm16(new Float32Array([0, 0.5, -0.5, 1]), 16000);
+    expect(wav.byteLength).toBe(44 + 8);
+    expect(String.fromCharCode(wav[0], wav[1], wav[2], wav[3])).toBe('RIFF');
+    expect(String.fromCharCode(wav[8], wav[9], wav[10], wav[11])).toBe('WAVE');
+  });
+
+  it('sends thinkingLevel=low for Gemini 3.8 Flash in fast translation mode', async () => {
+    const origFetch = globalThis.fetch;
+    let sentBody: Record<string, unknown> = {};
+    globalThis.fetch = (async (_url, init) => {
+      sentBody = JSON.parse(String(init?.body || '{}'));
+      return sseResponse([
+        `data: ${JSON.stringify({
+          candidates: [{ content: { parts: [{ text: '@@1\n快速译文' }] } }],
+        })}\n\n`,
+      ]);
+    }) as typeof fetch;
+    try {
+      const got = new Map<number, string>();
+      await streamBatchTranslate(
+        {
+          id: 'g38',
+          label: 'Gemini 3.8 Flash',
+          provider: 'gemini',
+          apiType: 'gemini',
+          base: 'https://generativelanguage.googleapis.com',
+          model: 'gemini-3.8-flash',
+          apiKey: 'AIza-test',
+        },
+        [{ id: 1, text: 'Fast test' }],
+        { targetLang: 'zh-CN', domain: 'subtitle', onItem: (id, text) => got.set(id, text) },
+      );
+      expect(got.get(1)).toBe('快速译文');
+      const genCfg = sentBody.generationConfig as { thinkingConfig?: { thinkingLevel?: string } } | undefined;
+      expect(genCfg?.thinkingConfig?.thinkingLevel).toBe('low');
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

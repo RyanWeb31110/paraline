@@ -2,7 +2,7 @@ import { render } from 'preact';
 import { createTranslator } from '@/core/i18n';
 import type { AppSettings, UiLang } from '@/core/types';
 import type { XTheme } from './TweetTranslator';
-import { findTweetArticles } from './xDom';
+import { findTweetActionBar, findTweetArticles } from './xDom';
 import { xTweetStore, type XTweetRecord } from './xStore';
 import {
   cleanTweetCanonicalUrl,
@@ -621,10 +621,7 @@ function findBookmarkButton(article: HTMLElement): HTMLButtonElement | null {
   const direct = article.querySelector<HTMLButtonElement>('[data-testid="bookmark"], [data-testid="removeBookmark"]');
   if (direct && direct.closest('article') === article) return direct;
 
-  const groups = [...article.querySelectorAll<HTMLElement>('[role="group"]')].filter(
-    (g) => g.closest('article') === article,
-  );
-  const actionGroup = groups[groups.length - 1];
+  const actionGroup = findTweetActionBar(article);
   if (!actionGroup) return null;
 
   const btns = [...actionGroup.querySelectorAll<HTMLButtonElement>('button')];

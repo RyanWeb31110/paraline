@@ -13,10 +13,31 @@ import {
 import { COMPOSE_PRESETS } from '@/core/compose-presets';
 import { isSupportedLang } from '@/core/languages';
 import { paperUrl } from '@/core/paper-links';
-import { discoverEndpoint, googleTranslate, pingProfile, streamBatchTranslate, streamComposeVariants } from '@/core/llm';
-import { isProfileReady, normalizeProfile } from '@/core/providers';
+import {
+  discoverEndpoint,
+  googleTranslate,
+  pingProfile,
+  streamBatchTranslate,
+  streamComposeVariants,
+  suggestHashtags,
+} from '@/core/llm';
+import { isLocalEndpoint, isProfileReady, normalizeProfile } from '@/core/providers';
 import { loadSettings, patchSettings, resolveSceneProfile } from '@/core/storage';
-import type { BatchTranslateItem, ComposePresetId, ModelProfile, SceneKey, TargetLang, TranslationDomain } from '@/core/types';
+import type {
+  AppSettings,
+  BatchTranslateItem,
+  ComposePresetId,
+  ModelProfile,
+  SceneKey,
+  TargetLang,
+  TranslationDomain,
+} from '@/core/types';
+import {
+  base64ToUint8Array,
+  transcribeAndTranslateWithGemini,
+  transcribeWithWhisperApi,
+  type TimedSubtitleCue,
+} from '@/core/videoAsr';
 
 function formatErr(e: unknown): string {
   const msg = String((e as Error)?.message || e || '未知错误');
@@ -24,6 +45,100 @@ function formatErr(e: unknown): string {
     return '网络请求失败（请检查接口地址、代理，或在设置页点「测试连接」授予该域名权限）';
   }
   return msg.slice(0, 220);
+}
+
+function makeXVideoCacheKey(statusId: string, targetLang: TargetLang): string {
+  return `xvid_v1_${statusId}_${targetLang}`;
+}
+
+function resolveGeminiAsrProfile(settings: AppSettings): ModelProfile | null {
+  const ready = settings.profiles.filter((p) => isProfileReady(p) && p.apiType === 'gemini');
+  if (ready.length === 0) return null;
+  const preferredId = settings.video.asr?.geminiProfileId;
+  if (preferredId) {
+    const exact = ready.find((p) => p.id === preferredId);
+    if (exact) return exact;
+  }
+  const videoProfile = resolveSceneProfile(settings, 'video');
+  if (videoProfile && videoProfile.apiType === 'gemini') return videoProfile;
+  return ready[0];
+}
+
+function isWhisperAsrReady(settings: AppSettings): boolean {
+  const asr = settings.video.asr;
+  if (!asr) return false;
+  const base = String(asr.whisperBase || '').trim();
+  const key = String(asr.whisperApiKey || '').trim();
+  if (!base) return false;
+  return Boolean(key) || isLocalEndpoint(base);
+}
+
+async function translateSubtitleCues(
+  settings: AppSettings,
+  rawCues: Array<{ startMs: number; endMs: number; text: string }>,
+  targetLang: TargetLang,
+  opts: {
+    signal?: AbortSignal;
+    onProgress?: (done: number, total: number, partialCues: TimedSubtitleCue[]) => void;
+  } = {},
+): Promise<{ cues: TimedSubtitleCue[]; translatorLabel: string }> {
+  const profile = resolveSceneProfile(settings, 'video') || resolveSceneProfile(settings, 'web');
+  const translated = new Map<number, string>();
+  const BATCH_SIZE = 18;
+  const total = rawCues.length;
+
+  const buildPartial = (): TimedSubtitleCue[] =>
+    rawCues.map((c, idx) => ({
+      startMs: c.startMs,
+      endMs: c.endMs,
+      orig: c.text,
+      trans: translated.get(idx) || c.text,
+    }));
+
+  for (let i = 0; i < rawCues.length; i += BATCH_SIZE) {
+    if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    const slice = rawCues.slice(i, i + BATCH_SIZE);
+    const items: BatchTranslateItem[] = slice.map((c, j) => ({ id: i + j, text: c.text }));
+
+    if (profile) {
+      try {
+        await streamBatchTranslate(profile, items, {
+          targetLang,
+          domain: 'subtitle',
+          signal: opts.signal,
+          onItem: (id, text) => {
+            if (text && text.trim()) {
+              translated.set(id, text.trim());
+              opts.onProgress?.(translated.size, total, buildPartial());
+            }
+          },
+        });
+      } catch (err) {
+        if (opts.signal?.aborted) throw err;
+        // Fall through to Google Translate fallback below if enabled
+      }
+    }
+
+    const missing = items.filter((it) => !translated.has(it.id));
+    if (missing.length > 0 && settings.fallbackToGoogle && !opts.signal?.aborted) {
+      await Promise.all(
+        missing.map(async (it) => {
+          try {
+            const g = await googleTranslate(it.text, targetLang, opts.signal);
+            if (g && g.trim()) {
+              translated.set(it.id, g.trim());
+              opts.onProgress?.(translated.size, total, buildPartial());
+            }
+          } catch {}
+        }),
+      );
+    }
+  }
+
+  return {
+    cues: buildPartial(),
+    translatorLabel: profile ? profile.label : 'Google Translate',
+  };
 }
 
 // ---------------- Context Menus & Keyboard Command ----------------
@@ -239,6 +354,145 @@ async function handleMessage(msg: Record<string, unknown>) {
   if (msg.type === 'clearCache') {
     await clearCache();
     return { ok: true };
+  }
+
+  if (msg.type === 'suggestHashtags') {
+    const draft = String(msg.draft || '').trim();
+    const context = String(msg.context || '').trim();
+    if (!draft && !context) return { ok: false, error: '请先输入推文内容' };
+    const profile =
+      resolveSceneProfile(settings, 'xCompose', msg.profileId as string | undefined) ||
+      resolveSceneProfile(settings, 'web');
+    if (!profile) {
+      return { ok: false, error: '尚未配置 AI 模型，请在 Paraline 设置页添加 API Key' };
+    }
+    try {
+      const tags = await suggestHashtags(profile, draft || context, {
+        context: draft ? context : '',
+        noteLang: settings.xComposer.noteLang || settings.targetLang || 'zh-CN',
+        previous: Array.isArray(msg.previous) ? msg.previous.map(String) : [],
+        regenerate: Boolean(msg.regenerate),
+      });
+      return { ok: true, tags, engine: profile.label };
+    } catch (err) {
+      return { ok: false, error: formatErr(err) };
+    }
+  }
+
+  if (msg.type === 'lookupXVideoSubs') {
+    const statusId = String(msg.statusId || '').trim();
+    const targetLang = (isSupportedLang(msg.targetLang) ? msg.targetLang : settings.targetLang) as TargetLang;
+    if (!settings.cacheEnabled || !statusId) {
+      return { ok: true, hit: false };
+    }
+    const raw = await getCached(makeXVideoCacheKey(statusId, targetLang));
+    if (!raw) return { ok: true, hit: false };
+    try {
+      const parsed = JSON.parse(raw) as { engine?: string; cues?: TimedSubtitleCue[] } | TimedSubtitleCue[];
+      const cues = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.cues) ? parsed.cues : [];
+      const engine = Array.isArray(parsed) ? 'AI' : String(parsed?.engine || 'AI');
+      if (cues.length > 0) {
+        return { ok: true, hit: true, cues, engine, cached: true };
+      }
+    } catch {}
+    return { ok: true, hit: false };
+  }
+
+  if (msg.type === 'transcribeXVideo') {
+    const statusId = String(msg.statusId || '').trim();
+    const wavBase64 = String(msg.wavBase64 || '').trim();
+    const durationSec = Number(msg.durationSec || 0);
+    const context = String(msg.context || '').trim();
+    const force = Boolean(msg.force);
+    const targetLang = (isSupportedLang(msg.targetLang) ? msg.targetLang : settings.targetLang) as TargetLang;
+
+    if (!wavBase64) return { ok: false, error: '未提取到有效音频数据' };
+
+    const cacheKey = statusId ? makeXVideoCacheKey(statusId, targetLang) : '';
+    if (cacheKey && settings.cacheEnabled && !force) {
+      const cachedRaw = await getCached(cacheKey);
+      if (cachedRaw) {
+        try {
+          const parsed = JSON.parse(cachedRaw) as { engine?: string; cues?: TimedSubtitleCue[] } | TimedSubtitleCue[];
+          const cues = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.cues) ? parsed.cues : [];
+          const engine = Array.isArray(parsed) ? 'AI' : String(parsed?.engine || 'AI');
+          if (cues.length > 0) {
+            void recordCacheHits(cues.length, cues.reduce((acc, c) => acc + c.orig.length, 0));
+            return { ok: true, cues, engine, cached: true };
+          }
+        } catch {}
+      }
+    }
+
+    const mode = settings.video.asr?.mode || 'auto';
+    const geminiProfile = resolveGeminiAsrProfile(settings);
+    const whisperReady = isWhisperAsrReady(settings);
+
+    const useGemini = mode === 'gemini' || (mode === 'auto' && Boolean(geminiProfile));
+    const useWhisper = !useGemini && (mode === 'whisper' || (mode === 'auto' && whisperReady));
+
+    if (mode === 'gemini' && !geminiProfile) {
+      return {
+        ok: false,
+        needSetup: true,
+        error: '请先在 Paraline「完整设置 → AI 模型与 API」中添加 Gemini 原生配置并填写 API Key',
+      };
+    }
+    if (mode === 'whisper' && !whisperReady) {
+      return {
+        ok: false,
+        needSetup: true,
+        error: '请先在 Paraline「完整设置 → 视频字幕与 PDF」中配置 Whisper 语音接口与 API Key',
+      };
+    }
+    if (!useGemini && !useWhisper) {
+      return {
+        ok: false,
+        needSetup: true,
+        error: '请先在 Paraline「完整设置」中配置 Gemini API Key 或 Whisper 语音接口（如 Groq 免费额度）',
+      };
+    }
+
+    try {
+      let cues: TimedSubtitleCue[] = [];
+      let engine = '';
+
+      if (useGemini && geminiProfile) {
+        cues = await transcribeAndTranslateWithGemini(geminiProfile, wavBase64, {
+          targetLang,
+          context,
+          durationSec,
+        });
+        engine = geminiProfile.label;
+      } else {
+        const wavBytes = base64ToUint8Array(wavBase64);
+        const rawCues = await transcribeWithWhisperApi(settings.video.asr, wavBytes, {
+          context,
+          durationSec,
+        });
+        if (rawCues.length > 0) {
+          const translated = await translateSubtitleCues(settings, rawCues, targetLang);
+          cues = translated.cues;
+          engine = `Whisper + ${translated.translatorLabel}`;
+        }
+      }
+
+      if (cues.length === 0) {
+        return { ok: false, noSpeech: true, error: '未检测到有效人声对话' };
+      }
+
+      if (cacheKey && settings.cacheEnabled) {
+        const totalChars = cues.reduce((acc, c) => acc + c.orig.length, 0);
+        await setCached(cacheKey, JSON.stringify({ engine, cues }), {
+          engine,
+          sourceLen: totalChars,
+        }).catch(() => {});
+      }
+
+      return { ok: true, cues, engine, cached: false };
+    } catch (err) {
+      return { ok: false, error: formatErr(err) };
+    }
   }
 
   if (msg.type === 'openOptions') {
@@ -524,6 +778,186 @@ chrome.runtime.onConnect.addListener((port) => {
         post({ type: 'error', error: `${profile.label}：${formatErr(err)}` });
       } finally {
         controllers.delete(req);
+      }
+    });
+    return;
+  }
+
+  // 3. Streaming X video AI audio transcription & translation with real-time progress
+  if (port.name === 'paraline-xvid-asr') {
+    let activeAc: AbortController | null = null;
+    port.onDisconnect.addListener(() => {
+      activeAc?.abort();
+      activeAc = null;
+    });
+
+    port.onMessage.addListener(async (msg) => {
+      if (msg.type === 'cancel') {
+        activeAc?.abort();
+        activeAc = null;
+        return;
+      }
+      if (msg.type !== 'start') return;
+
+      activeAc?.abort();
+      const ac = new AbortController();
+      activeAc = ac;
+      const post = (payload: Record<string, unknown>) => {
+        if (ac.signal.aborted) return;
+        try {
+          port.postMessage(payload);
+        } catch {}
+      };
+
+      const settings = await loadSettings();
+      if (ac.signal.aborted) return;
+
+      const statusId = String(msg.statusId || '').trim();
+      const wavBase64 = String(msg.wavBase64 || '').trim();
+      const durationSec = Number(msg.durationSec || 0);
+      const context = String(msg.context || '').trim();
+      const force = Boolean(msg.force);
+      const targetLang = (isSupportedLang(msg.targetLang) ? msg.targetLang : settings.targetLang) as TargetLang;
+
+      if (!wavBase64) {
+        post({ type: 'error', error: '未提取到有效音频数据' });
+        return;
+      }
+
+      const cacheKey = statusId ? makeXVideoCacheKey(statusId, targetLang) : '';
+      if (cacheKey && settings.cacheEnabled && !force) {
+        const cachedRaw = await getCached(cacheKey);
+        if (cachedRaw) {
+          try {
+            const parsed = JSON.parse(cachedRaw) as { engine?: string; cues?: TimedSubtitleCue[] } | TimedSubtitleCue[];
+            const cues = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.cues) ? parsed.cues : [];
+            const engine = Array.isArray(parsed) ? 'AI' : String(parsed?.engine || 'AI');
+            if (cues.length > 0) {
+              void recordCacheHits(cues.length, cues.reduce((acc, c) => acc + c.orig.length, 0));
+              post({ type: 'done', cues, engine, cached: true });
+              return;
+            }
+          } catch {}
+        }
+      }
+
+      const mode = settings.video.asr?.mode || 'auto';
+      const geminiProfile = resolveGeminiAsrProfile(settings);
+      const whisperReady = isWhisperAsrReady(settings);
+      const useGemini = mode === 'gemini' || (mode === 'auto' && Boolean(geminiProfile));
+      const useWhisper = !useGemini && (mode === 'whisper' || (mode === 'auto' && whisperReady));
+
+      if (mode === 'gemini' && !geminiProfile) {
+        post({
+          type: 'error',
+          needSetup: true,
+          error: '请先在 Paraline「完整设置 → AI 模型与 API」中添加 Gemini 原生配置并填写 API Key',
+        });
+        return;
+      }
+      if (mode === 'whisper' && !whisperReady) {
+        post({
+          type: 'error',
+          needSetup: true,
+          error: '请先在 Paraline「完整设置 → 视频字幕与 PDF」中配置 Whisper 语音接口与 API Key',
+        });
+        return;
+      }
+      if (!useGemini && !useWhisper) {
+        post({
+          type: 'error',
+          needSetup: true,
+          error: '请先在 Paraline「完整设置」中配置 Gemini API Key 或 Whisper 语音接口（如 Groq 免费额度）',
+        });
+        return;
+      }
+
+      try {
+        let cues: TimedSubtitleCue[] = [];
+        let engine = '';
+
+        if (useGemini && geminiProfile) {
+          engine = geminiProfile.label;
+          post({ type: 'progress', pct: 34, stage: `上传音频至 ${geminiProfile.label}…` });
+          cues = await transcribeAndTranslateWithGemini(geminiProfile, wavBase64, {
+            targetLang,
+            context,
+            durationSec,
+            signal: ac.signal,
+            onProgress: (info) => {
+              if (info.phase === 'thinking') {
+                post({ type: 'progress', pct: 44, stage: 'AI 分析音频中…' });
+              } else if (info.phase === 'streaming') {
+                const ratio =
+                  durationSec > 0 && info.coveredSec
+                    ? Math.min(0.98, info.coveredSec / durationSec)
+                    : Math.min(0.95, (info.doneCount || 1) / Math.max(8, Math.ceil((durationSec || 30) / 3.5)));
+                const pct = Math.min(96, Math.max(48, Math.round(45 + ratio * 51)));
+                const covStr =
+                  durationSec > 0 && info.coveredSec
+                    ? ` (${Math.min(Math.round(durationSec), Math.round(info.coveredSec))}s/${Math.round(durationSec)}s)`
+                    : '';
+                post({
+                  type: 'progress',
+                  pct,
+                  stage: `AI 听译中 · 已出 ${info.doneCount || 0} 句${covStr}`,
+                  cues: info.cues,
+                });
+              }
+            },
+          });
+        } else {
+          post({ type: 'progress', pct: 38, stage: 'Whisper 语音转写中…' });
+          const wavBytes = base64ToUint8Array(wavBase64);
+          const rawCues = await transcribeWithWhisperApi(settings.video.asr, wavBytes, {
+            context,
+            durationSec,
+            signal: ac.signal,
+          });
+          if (rawCues.length > 0 && !ac.signal.aborted) {
+            post({
+              type: 'progress',
+              pct: 60,
+              stage: `已转写 ${rawCues.length} 句，AI 翻译中…`,
+              cues: rawCues.map((c) => ({ startMs: c.startMs, endMs: c.endMs, orig: c.text, trans: '' })),
+            });
+            const translated = await translateSubtitleCues(settings, rawCues, targetLang, {
+              signal: ac.signal,
+              onProgress: (done, total, partialCues) => {
+                const pct = Math.min(97, Math.round(60 + (done / Math.max(1, total)) * 37));
+                post({
+                  type: 'progress',
+                  pct,
+                  stage: `AI 翻译字幕 (${done}/${total})`,
+                  cues: partialCues,
+                });
+              },
+            });
+            cues = translated.cues;
+            engine = `Whisper + ${translated.translatorLabel}`;
+          }
+        }
+
+        if (ac.signal.aborted) return;
+        if (cues.length === 0) {
+          post({ type: 'error', noSpeech: true, error: '未检测到有效人声对话' });
+          return;
+        }
+
+        if (cacheKey && settings.cacheEnabled) {
+          const totalChars = cues.reduce((acc, c) => acc + c.orig.length, 0);
+          await setCached(cacheKey, JSON.stringify({ engine, cues }), {
+            engine,
+            sourceLen: totalChars,
+          }).catch(() => {});
+        }
+
+        post({ type: 'done', cues, engine, cached: false });
+      } catch (err) {
+        if (ac.signal.aborted) return;
+        post({ type: 'error', error: formatErr(err) });
+      } finally {
+        if (activeAc === ac) activeAc = null;
       }
     });
   }

@@ -69,11 +69,22 @@ export interface WebSettings {
   fabPos: FabPosition;
 }
 
+export type AsrEngineMode = 'auto' | 'gemini' | 'whisper';
+
+export interface VideoAsrSettings {
+  mode: AsrEngineMode;
+  geminiProfileId: string;
+  whisperBase: string;
+  whisperApiKey: string;
+  whisperModel: string;
+}
+
 export interface VideoSettings {
   enabled: boolean;
   bilingual: boolean;
   fontSize: number;
   bottomOffset: number;
+  asr: VideoAsrSettings;
 }
 
 export interface XComposerSettings {
@@ -84,6 +95,7 @@ export interface XComposerSettings {
   tweetTools: boolean;
   cleanLinks: boolean;
   imageLightbox: boolean;
+  xVideoSubtitles: boolean;
   showNotes: boolean;
   composeTargetLang: TargetLang;
   noteLang: TargetLang;

@@ -1,4 +1,5 @@
 import { render } from 'preact';
+import { toggleHashtagInText, type HashtagSuggestion } from '@/core/hashtags';
 import { createTranslator, localizeDirectionName } from '@/core/i18n';
 import { getLangMeta } from '@/core/languages';
 import { shouldAutoSuggestCompose } from '@/core/parsers';
@@ -7,11 +8,13 @@ import { formatShortcut, matchesShortcut } from '@/core/shortcuts';
 import { loadSettings, onSettingsChanged } from '@/core/storage';
 import type { AppSettings, ComposeDirection, ComposeVariant, TargetLang } from '@/core/types';
 import { COMPOSE_PANEL_CSS, ComposePanel, type ProfileSummary } from './ComposePanel';
+import { HASHTAG_PANEL_CSS, HashtagPanel } from './HashtagPanel';
 import { XImageLightbox } from './ImageLightbox';
 import { XMediaReorder } from './MediaReorder';
 import { XTweetTools } from './TweetTools';
 import { XTweetTranslator } from './TweetTranslator';
 import { XViralMonitor } from './ViralMonitor';
+import { XVideoSubtitles } from './XVideoSubtitles';
 import {
   findAllComposers,
   findComposerForNode,
@@ -75,6 +78,14 @@ function findEditorFromEventTarget(target: EventTarget | null): HTMLElement | nu
 }
 
 function replyTargetTweetText(comp: HTMLElement): HTMLElement | null {
+  // 1. Quote-tweet composer: quoted <article> lives directly inside `comp`
+  const quotedArt = comp.querySelector<HTMLElement>('article');
+  if (quotedArt) {
+    const qText = findTweetTextElements(quotedArt)[0];
+    if (qText) return qText;
+  }
+
+  // 2. Reply composer: find the nearest preceding tweet <article> in the thread/dialog
   const ed = editorsIn(comp)[0];
   if (!ed) return null;
   const dialog = comp.closest('[role="dialog"]');
@@ -143,6 +154,32 @@ function ensureToolbarStyles() {
       border-color: transparent;
       color: #ffffff;
     }
+    .plx-hashtag-btn {
+      display: inline-flex;
+      align-items: center;
+      flex-shrink: 0;
+      gap: 3px;
+      height: 30px;
+      padding: 0 9px;
+      margin: 0 4px 0 0;
+      border-radius: 999px;
+      border: 1px solid rgba(79, 70, 229, 0.28);
+      background: rgba(79, 70, 229, 0.07);
+      color: #4f46e5;
+      font-size: 12.5px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+    .plx-hashtag-btn:hover {
+      background: rgba(79, 70, 229, 0.15);
+      border-color: rgba(79, 70, 229, 0.48);
+    }
+    .plx-hashtag-btn.active {
+      background: rgba(79, 70, 229, 0.18);
+      border-color: #4f46e5;
+    }
     .plx-toast-box {
       position: fixed;
       top: 16px;
@@ -201,6 +238,19 @@ interface PanelState {
   mountEl: HTMLElement | null;
 }
 
+interface HashtagState {
+  comp: HTMLElement;
+  ed: HTMLElement;
+  sourceDraft: string;
+  tags: HashtagSuggestion[];
+  engine: string;
+  loading: boolean;
+  error: string;
+  reqSeq: number;
+  hostEl: HTMLElement | null;
+  mountEl: HTMLElement | null;
+}
+
 (async () => {
   if (window.__paralineXLoaded) return;
   window.__paralineXLoaded = true;
@@ -224,6 +274,8 @@ interface PanelState {
   const activeReqs = new Map<number, PanelState>();
   const panelStates = new WeakMap<HTMLElement, PanelState>();
   const openPanels = new Set<PanelState>();
+  const hashtagStates = new WeakMap<HTMLElement, HashtagState>();
+  const openHashtagPanels = new Set<HashtagState>();
 
   function emptyVariants(): ComposeVariant[] {
     return Array.from({ length: 5 }, () => ({ note: '', text: '', done: false }));
@@ -404,6 +456,8 @@ interface PanelState {
             st.selectedIdx = idx;
             st.appliedText = text;
             renderPanel(st);
+            const openHs = hashtagStates.get(st.ed);
+            if (openHs?.hostEl?.isConnected) renderHashtagPanel(openHs);
             syncComposerToolbars();
           } catch (err) {
             showToast(`填入失败：${(err as Error).message || err}`, 3200);
@@ -415,6 +469,8 @@ interface PanelState {
             st.selectedIdx = -1;
             st.appliedText = '';
             renderPanel(st);
+            const openHs = hashtagStates.get(st.ed);
+            if (openHs?.hostEl?.isConnected) renderHashtagPanel(openHs);
             syncComposerToolbars();
           } catch (err) {
             showToast(`恢复原稿失败：${(err as Error).message || err}`, 3200);
@@ -445,6 +501,201 @@ interface PanelState {
       eds.find((ed) => editorText(ed).trim()) ||
       eds[0]
     );
+  }
+
+  function closeHashtagPanel(hs: HashtagState) {
+    hs.reqSeq += 1;
+    hs.loading = false;
+    if (hs.mountEl) render(null, hs.mountEl);
+    hs.hostEl?.remove();
+    hs.hostEl = null;
+    hs.mountEl = null;
+    openHashtagPanels.delete(hs);
+    syncComposerToolbars();
+  }
+
+  function positionHashtagHost(hs: HashtagState) {
+    const host = hs.hostEl;
+    if (!host || !host.isConnected) return;
+    const anchor =
+      hs.comp.querySelector<HTMLElement>('[data-paraline-x="hashtags"]') ||
+      findSendButtonInComposer(hs.comp) ||
+      hs.ed;
+    const ar = anchor.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const width = Math.min(460, Math.max(300, vw - 24));
+
+    // Align right edge with the # 标签 button (or clamp cleanly within viewport)
+    let left = Math.round(ar.right - width);
+    if (left < 12) left = 12;
+    if (left + width > vw - 12) left = Math.max(12, vw - width - 12);
+
+    const spaceBelow = vh - ar.bottom - 12;
+    const spaceAbove = ar.top - 12;
+    const composeOpen = [...openPanels].some((p) => p.comp === hs.comp && p.hostEl?.isConnected);
+    const openUpward = composeOpen ? spaceAbove >= 160 : spaceBelow < 240 && spaceAbove > spaceBelow;
+
+    host.style.position = 'fixed';
+    host.style.zIndex = '2147483646';
+    host.style.width = `${width}px`;
+    host.style.left = `${left}px`;
+    if (openUpward) {
+      host.style.top = '';
+      host.style.bottom = `${Math.max(12, Math.round(vh - ar.top + 8))}px`;
+    } else {
+      host.style.bottom = '';
+      host.style.top = `${Math.max(12, Math.round(ar.bottom + 8))}px`;
+    }
+  }
+
+  function ensureHashtagMount(hs: HashtagState) {
+    if (hs.hostEl && hs.hostEl.isConnected && hs.mountEl) {
+      positionHashtagHost(hs);
+      return;
+    }
+    const host = document.createElement('div');
+    host.className = 'plx-ht-host';
+    host.setAttribute('data-paraline-ignore', '1');
+    host.addEventListener('mousedown', (e) => e.stopPropagation());
+    host.addEventListener('click', (e) => e.stopPropagation());
+    const shadow = host.attachShadow({ mode: 'open' });
+    const style = document.createElement('style');
+    style.textContent = HASHTAG_PANEL_CSS;
+    const mount = document.createElement('div');
+    shadow.append(style, mount);
+    document.body.appendChild(host);
+    hs.hostEl = host;
+    hs.mountEl = mount;
+    openHashtagPanels.add(hs);
+    positionHashtagHost(hs);
+  }
+
+  function renderHashtagPanel(hs: HashtagState) {
+    if (!hs.mountEl || !hs.hostEl?.isConnected) return;
+    positionHashtagHost(hs);
+    render(
+      <HashtagPanel
+        uiLang={settings.uiLang}
+        theme={detectXTheme()}
+        currentText={editorText(hs.ed)}
+        tags={hs.tags}
+        engine={hs.engine}
+        loading={hs.loading}
+        error={hs.error}
+        onToggleTag={async (tag) => {
+          try {
+            const nextText = toggleHashtagInText(editorText(hs.ed), tag);
+            await setEditorText(hs.ed, nextText);
+            const openCompose = panelStates.get(hs.ed);
+            if (openCompose && openCompose.appliedText) {
+              openCompose.appliedText = nextText;
+            }
+            renderHashtagPanel(hs);
+            syncComposerToolbars();
+          } catch (err) {
+            showToast(`写入标签失败：${(err as Error).message || err}`, 2800);
+          }
+        }}
+        onRegenerate={() => {
+          void fetchHashtags(hs, true);
+        }}
+        onClose={() => closeHashtagPanel(hs)}
+      />,
+      hs.mountEl,
+    );
+  }
+
+  async function fetchHashtags(hs: HashtagState, regenerate: boolean) {
+    const draft = editorText(hs.ed).trim();
+    const tt = replyTargetTweetText(hs.comp);
+    const context = tt ? (tt.innerText || '').trim().slice(0, 1400) : '';
+    if (!draft && !context) {
+      showToast(createTranslator(settings.uiLang)('xHashtagNeedDraft'));
+      closeHashtagPanel(hs);
+      return;
+    }
+
+    const seq = ++hs.reqSeq;
+    const previous = regenerate ? hs.tags.map((it) => it.tag) : [];
+    hs.sourceDraft = draft;
+    hs.loading = true;
+    hs.error = '';
+    if (!regenerate) hs.tags = [];
+    renderHashtagPanel(hs);
+
+    try {
+      const res = (await chrome.runtime.sendMessage({
+        type: 'suggestHashtags',
+        draft,
+        context,
+        previous,
+        regenerate,
+      })) as { ok?: boolean; tags?: HashtagSuggestion[]; engine?: string; error?: string } | undefined;
+
+      if (hs.reqSeq !== seq || !hs.hostEl?.isConnected) return;
+      hs.loading = false;
+      if (res?.ok && Array.isArray(res.tags) && res.tags.length > 0) {
+        hs.tags = res.tags;
+        hs.engine = res.engine || '';
+        hs.error = '';
+      } else {
+        hs.error = res?.error || '生成标签失败，请重试';
+      }
+      renderHashtagPanel(hs);
+    } catch (err) {
+      if (hs.reqSeq !== seq || !hs.hostEl?.isConnected) return;
+      hs.loading = false;
+      hs.error = String((err as Error)?.message || err || '无法连接扩展后台，请刷新页面');
+      renderHashtagPanel(hs);
+    }
+  }
+
+  async function openHashtagPanel(comp: HTMLElement) {
+    const ed = pickEditor(comp);
+    if (!ed) return;
+
+    const existing = hashtagStates.get(ed);
+    if (existing?.hostEl?.isConnected) {
+      closeHashtagPanel(existing);
+      return;
+    }
+
+    const cur = editorText(ed).trim();
+    const tt = replyTargetTweetText(comp);
+    const hasCtx = Boolean(tt && (tt.innerText || '').trim());
+    if (!cur && !hasCtx) {
+      showToast(createTranslator(settings.uiLang)('xHashtagNeedDraft'));
+      return;
+    }
+
+    let hs = existing;
+    const sameDraft = hs && hs.sourceDraft === cur && hs.tags.length > 0 && !hs.error;
+    if (!hs) {
+      hs = {
+        comp,
+        ed,
+        sourceDraft: cur,
+        tags: [],
+        engine: '',
+        loading: false,
+        error: '',
+        reqSeq: 0,
+        hostEl: null,
+        mountEl: null,
+      };
+      hashtagStates.set(ed, hs);
+    } else {
+      hs.comp = comp;
+    }
+
+    ensureHashtagMount(hs);
+    syncComposerToolbars();
+    if (sameDraft) {
+      renderHashtagPanel(hs);
+    } else {
+      await fetchHashtags(hs, false);
+    }
   }
 
   async function openComposePanel(comp: HTMLElement) {
@@ -496,6 +747,9 @@ interface PanelState {
     }
 
     ensurePanelMount(st);
+    for (const hs of openHashtagPanels) {
+      if (hs.comp === comp) positionHashtagHost(hs);
+    }
     await refreshProfiles(st);
     if (!st.hostEl?.isConnected || st.ed !== ed) return;
     const hasAny = st.variants.some((v) => v.text.trim());
@@ -513,6 +767,12 @@ interface PanelState {
         panelStates.delete(state.ed);
       }
     }
+    for (const hs of [...openHashtagPanels]) {
+      if (!settings.xComposer.enabled || !hs.ed.isConnected || !hs.hostEl?.isConnected) {
+        closeHashtagPanel(hs);
+        hashtagStates.delete(hs.ed);
+      }
+    }
     const t = createTranslator(settings.uiLang);
     const shortcutLabel = formatShortcut(settings.shortcuts.openCompose);
     const targetLang = settings.xComposer.composeTargetLang;
@@ -528,8 +788,10 @@ interface PanelState {
       const list = comp.querySelector<HTMLElement>('[data-testid="toolBar"] [data-testid="ScrollSnap-List"]');
 
       const oldBtn = comp.querySelector<HTMLButtonElement>('[data-paraline-x="compose"]');
+      const oldTagBtn = comp.querySelector<HTMLButtonElement>('[data-paraline-x="hashtags"]');
       if (!settings.xComposer.enabled) {
         oldBtn?.remove();
+        oldTagBtn?.remove();
       } else {
         let trigger = oldBtn;
         if (!trigger) {
@@ -550,6 +812,26 @@ interface PanelState {
         if (trigger.textContent !== t('composePill')) trigger.textContent = t('composePill');
         trigger.title = `Paraline → ${targetName}${shortcutLabel ? ` (${shortcutLabel})` : ''}`;
         trigger.classList.toggle('ready', needsTr);
+
+        let tagTrigger = oldTagBtn;
+        if (!tagTrigger) {
+          tagTrigger = document.createElement('button');
+          tagTrigger.type = 'button';
+          tagTrigger.setAttribute('data-paraline-x', 'hashtags');
+          tagTrigger.setAttribute('data-paraline-ignore', '1');
+          tagTrigger.className = 'plx-hashtag-btn';
+          tagTrigger.addEventListener('mousedown', (e) => e.preventDefault());
+          tagTrigger.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            void openHashtagPanel(comp);
+          });
+          trigger.after(tagTrigger);
+        }
+        if (tagTrigger.textContent !== t('xHashtagPill')) tagTrigger.textContent = t('xHashtagPill');
+        tagTrigger.title = t('xHashtagTitle');
+        const tagOpen = eds.some((ed) => Boolean(hashtagStates.get(ed)?.hostEl?.isConnected));
+        tagTrigger.classList.toggle('active', tagOpen);
       }
     });
   }
@@ -562,14 +844,49 @@ interface PanelState {
       if (state) closePanel(state);
       panelStates.delete(editor);
     }
+    const hs = hashtagStates.get(editor);
+    if (hs?.hostEl?.isConnected) {
+      renderHashtagPanel(hs);
+    }
     syncComposerToolbars();
   }, true);
 
   window.addEventListener(
+    'scroll',
+    () => {
+      for (const hs of openHashtagPanels) positionHashtagHost(hs);
+    },
+    true,
+  );
+  window.addEventListener('resize', () => {
+    for (const hs of openHashtagPanels) positionHashtagHost(hs);
+  });
+  document.addEventListener(
+    'mousedown',
+    (e) => {
+      if (openHashtagPanels.size === 0) return;
+      const target = e.target as Node | null;
+      for (const hs of [...openHashtagPanels]) {
+        if (hs.hostEl?.contains(target)) continue;
+        const tagBtn = hs.comp.querySelector('[data-paraline-x="hashtags"]');
+        if (tagBtn && target && tagBtn.contains(target)) continue;
+        const composeBtn = hs.comp.querySelector('[data-paraline-x="compose"]');
+        if (composeBtn && target && composeBtn.contains(target)) continue;
+        const inComposePanel = [...openPanels].some((p) => p.comp === hs.comp && p.hostEl?.contains(target));
+        if (inComposePanel) continue;
+        if (target && hs.ed.contains(target)) continue;
+        closeHashtagPanel(hs);
+      }
+    },
+    true,
+  );
+
+  window.addEventListener(
     'keydown',
     (e) => {
-      if (e.key === 'Escape' && openPanels.size > 0) {
+      if (e.key === 'Escape' && (openPanels.size > 0 || openHashtagPanels.size > 0)) {
         for (const st of [...openPanels]) closePanel(st);
+        for (const hs of [...openHashtagPanels]) closeHashtagPanel(hs);
         return;
       }
       if (matchesShortcut(e, settings.shortcuts.openCompose)) {
@@ -610,6 +927,10 @@ interface PanelState {
   const imageLightbox = new XImageLightbox(settings);
   imageLightbox.start();
 
+  // X video bilingual subtitles (Tier 1 native CC auto-translate + Tier 2 on-demand AI audio subtitles)
+  const xVideoSubtitles = new XVideoSubtitles(settings);
+  xVideoSubtitles.start();
+
   // Observe X DOM updates for composers
   let scanTimer: number | null = null;
   const mo = new MutationObserver(() => {
@@ -629,10 +950,14 @@ interface PanelState {
     viralMonitor.updateSettings(next);
     tweetTools.updateSettings(next);
     imageLightbox.updateSettings(next);
+    xVideoSubtitles.updateSettings(next);
     syncComposerToolbars();
     for (const st of openPanels) {
       st.directions = next.xComposer.directions;
       void refreshProfiles(st).then(() => renderPanel(st));
+    }
+    for (const hs of openHashtagPanels) {
+      renderHashtagPanel(hs);
     }
   });
 })();

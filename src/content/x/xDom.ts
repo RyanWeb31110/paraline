@@ -113,6 +113,36 @@ export function containsTweetText(container: HTMLElement): boolean {
 }
 
 /**
+ * Finds the true engagement action bar ([role="group"] with reply/repost/like/bookmark/share buttons)
+ * directly owned by `article`, ignoring media/video player [role="group"] wrappers.
+ */
+export function findTweetActionBar(article: HTMLElement): HTMLElement | null {
+  const groups = [...article.querySelectorAll<HTMLElement>('[role="group"]')].filter(
+    (g) => g.closest('article') === article && !isParalineOwned(g),
+  );
+  if (groups.length === 0) return null;
+
+  // Prefer a [role="group"] that has no <video>, isn't a media wrapper, and contains engagement buttons (>= 3 buttons or reply/like/bookmark/share)
+  const engagement = groups.filter((g) => {
+    if (g.querySelector('video')) return false;
+    const aria = (g.getAttribute('aria-label') || '').trim();
+    if (/^(?:video|影片|视频|動画|동영상|image|圖片|图片|media|媒體|媒体)$/i.test(aria)) return false;
+    const btns = g.querySelectorAll('button');
+    if (btns.length >= 3) return true;
+    return Boolean(
+      g.querySelector(
+        '[data-testid="reply"], [data-testid="like"], [data-testid="bookmark"], [data-testid="removeBookmark"], button[aria-label*="bookmark" i], button[aria-label*="書籤"], button[aria-label*="书签"], button[aria-label*="share" i], button[aria-label*="分享"]',
+      ),
+    );
+  });
+
+  if (engagement.length > 0) return engagement[engagement.length - 1];
+  // Fallback: last non-video group
+  const nonVideo = groups.filter((g) => !g.querySelector('video'));
+  return nonVideo.length > 0 ? nonVideo[nonVideo.length - 1] : null;
+}
+
+/**
  * Returns the logical tweet scope (outer <article>, nested quote <article>, or classic quote card box)
  * that owns `el`.
  */

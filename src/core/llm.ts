@@ -1,3 +1,9 @@
+import {
+  buildHashtagSystem,
+  buildHashtagUser,
+  parseHashtagSuggestions,
+  type HashtagSuggestion,
+} from './hashtags';
 import { getLangMeta } from './languages';
 import { makeBatchParser, makeComposeParser } from './parsers';
 import {
@@ -36,6 +42,7 @@ interface HttpError extends Error {
 
 interface CallOptions {
   pngBase64?: string;
+  audioBase64?: { mimeType: string; data: string };
   stream?: boolean;
   signal?: AbortSignal;
   onText?: (chunk: string) => void;
@@ -54,7 +61,7 @@ export async function anthropicCall(
   user: string,
   opts: CallOptions = {},
 ): Promise<string> {
-  const { stream = false, signal, onText, extra = {}, maxTokens = 4096, temperature, useCache = true } = opts;
+  const { stream = false, signal, onText, extra = {}, maxTokens = 8192, temperature, useCache = true } = opts;
   const url = normalizeAnthropicUrl(cfg.base || PROVIDERS.claude.base);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -157,26 +164,38 @@ export async function geminiCall(
   user: string,
   opts: CallOptions = {},
 ): Promise<string> {
-  const { stream = false, signal, onText, onActivity, maxTokens = 4096, temperature, useCache = true, fast = false } = opts;
+  const { stream = false, signal, onText, onActivity, maxTokens, temperature, useCache = true, fast = false } = opts;
   const url = normalizeGeminiGenerateUrl(cfg.base || PROVIDERS.gemini.base, cfg.model, stream);
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (cfg.apiKey) headers['x-goog-api-key'] = cfg.apiKey;
 
-  const generationConfig: Record<string, unknown> = {
-    maxOutputTokens: maxTokens,
-  };
+  const generationConfig: Record<string, unknown> = {};
+  if (typeof maxTokens === 'number') generationConfig.maxOutputTokens = maxTokens;
   if (typeof temperature === 'number') generationConfig.temperature = temperature;
-  // Disable thinking on Gemini 2.5 Flash for fast web/subtitle translation to avoid 10-20s thought latency;
-  // if a relay/model rejects thinkingConfig with 400, withParamFallback retries with useCache=false.
-  if (fast && useCache && /gemini-2\.5-flash/i.test(cfg.model)) {
-    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  // Reduce thinking latency on fast translation/subtitle/ASR paths;
+  // if a relay/model rejects thinkingConfig with 400/422, callers retry with useCache=false.
+  if (fast && useCache) {
+    if (/gemini-2\.5-flash/i.test(cfg.model)) {
+      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+    } else if (/gemini-(?:3|4)/i.test(cfg.model)) {
+      // Gemini 3.8 Flash & Gemini 4 default to medium/high thinking and reject "minimal";
+      // "low" is supported across all Gemini 3.x / 4.x models and cuts TTFT sharply.
+      generationConfig.thinkingConfig = { thinkingLevel: 'low' };
+    }
   }
+
+  const userParts: Array<Record<string, unknown>> = [];
+  if (opts.pngBase64) {
+    userParts.push({ inlineData: { mimeType: 'image/png', data: opts.pngBase64 } });
+  }
+  if (opts.audioBase64) {
+    userParts.push({ inlineData: { mimeType: opts.audioBase64.mimeType, data: opts.audioBase64.data } });
+  }
+  userParts.push({ text: user });
 
   const body: Record<string, unknown> = {
     systemInstruction: { parts: [{ text: system }] },
-    contents: [{ role: 'user', parts: opts.pngBase64 ? [
-      { inlineData: { mimeType: 'image/png', data: opts.pngBase64 } }, { text: user },
-    ] : [{ text: user }] }],
+    contents: [{ role: 'user', parts: userParts }],
     generationConfig,
   };
 
@@ -276,7 +295,10 @@ export async function openaiCall(
     for (const line of lines) {
       const m = line.match(/^data:\s*(.*)$/);
       if (!m || !m[1] || m[1] === '[DONE]') continue;
-      let j: { choices?: Array<{ delta?: { content?: string }; finish_reason?: string }>; error?: { message?: string } };
+      let j: {
+        choices?: Array<{ delta?: { content?: string; reasoning_content?: string; reasoning?: string }; finish_reason?: string }>;
+        error?: { message?: string };
+      };
       try {
         j = JSON.parse(m[1]);
       } catch {
@@ -284,7 +306,9 @@ export async function openaiCall(
       }
       if (j.error) throw new Error(j.error.message || 'Model stream error');
       if (j.choices?.[0]?.finish_reason === 'length') throw new Error('Model response truncated');
-      const d = j.choices?.[0]?.delta?.content;
+      const delta = j.choices?.[0]?.delta;
+      if (delta?.reasoning_content || delta?.reasoning) opts.onActivity?.();
+      const d = delta?.content;
       if (d) {
         full += d;
         onText?.(d);
@@ -522,7 +546,6 @@ export async function streamBatchTranslate(
           got = true;
         },
         extra,
-        maxTokens: 6000,
         useCache: allowOptional,
         fast: true,
       });
@@ -612,7 +635,6 @@ export async function streamComposeVariants(
           got = true;
         },
         extra,
-        maxTokens: 3200,
         temperature,
         useCache: allowTemp,
       });
@@ -635,6 +657,76 @@ export async function streamComposeVariants(
   if (done.size === 0) {
     throw new Error('Model did not return 5 formatted variations. Please check the model ID or retry.');
   }
+}
+
+export async function suggestHashtags(
+  profile: ModelProfile,
+  draft: string,
+  opts: {
+    context?: string;
+    noteLang?: TargetLang;
+    previous?: string[];
+    regenerate?: boolean;
+    signal?: AbortSignal;
+  } = {},
+): Promise<HashtagSuggestion[]> {
+  const { context = '', noteLang = 'zh-CN', previous = [], regenerate = false, signal: externalSignal } = opts;
+  const system = buildHashtagSystem(noteLang);
+  const user = buildHashtagUser(draft, { context, previous, regenerate });
+  const fastExtra = profile.apiType === 'openai' ? PROVIDERS[profile.provider]?.fastExtra || {} : {};
+
+  const runAttempt = async (extra: Record<string, unknown>, limitMs: number, allowTemp: boolean) => {
+    const ac = new AbortController();
+    const onExtAbort = () => ac.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) throw new DOMException('Aborted', 'AbortError');
+      externalSignal.addEventListener('abort', onExtAbort, { once: true });
+    }
+    let got = false;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      if (!got) {
+        timedOut = true;
+        ac.abort();
+      }
+    }, limitMs);
+    try {
+      // Use streaming + generous maxTokens so reasoning/thinking relays (e.g. DeepSeek V4 / Gemini thinking)
+      // never exhaust token budget on reasoning_content before outputting the JSON array.
+      const raw = await callModel(profile, system, user, {
+        stream: true,
+        signal: ac.signal,
+        onText: () => {
+          got = true;
+        },
+        onActivity: () => {
+          got = true;
+        },
+        extra,
+        temperature: allowTemp ? (regenerate ? 0.85 : 0.45) : undefined,
+        useCache: false,
+        fast: true,
+      });
+      return parseHashtagSuggestions(raw, draft);
+    } catch (err) {
+      if (timedOut && !externalSignal?.aborted) {
+        throw new Error(`Model response timed out (${Math.round(limitMs / 1000)}s)`);
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+      externalSignal?.removeEventListener('abort', onExtAbort);
+    }
+  };
+
+  const tags = await withParamFallback(runAttempt, fastExtra, 25000, 35000, {
+    externalSignal,
+    retryOnBadRequest: true,
+  });
+  if (tags.length === 0) {
+    throw new Error('Model did not return valid hashtags. Please retry.');
+  }
+  return tags;
 }
 
 export async function pingProfile(profile: ModelProfile): Promise<{ sample: string; ms: number }> {

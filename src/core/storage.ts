@@ -114,6 +114,13 @@ export function getDefaultSettings(): AppSettings {
       bilingual: true,
       fontSize: 20,
       bottomOffset: 56,
+      asr: {
+        mode: 'auto',
+        geminiProfileId: '',
+        whisperBase: 'https://api.groq.com/openai/v1/audio/transcriptions',
+        whisperApiKey: '',
+        whisperModel: 'whisper-large-v3-turbo',
+      },
     },
     xComposer: {
       enabled: true,
@@ -123,6 +130,7 @@ export function getDefaultSettings(): AppSettings {
       tweetTools: true,
       cleanLinks: true,
       imageLightbox: true,
+      xVideoSubtitles: true,
       showNotes: true,
       composeTargetLang: 'en',
       noteLang: 'zh-CN',
@@ -233,6 +241,14 @@ export function normalizeSettings(raw?: Partial<AppSettings> | null): AppSetting
     video: {
       ...def.video,
       ...(raw.video || {}),
+      asr: {
+        ...def.video.asr,
+        ...(raw.video?.asr || {}),
+        mode:
+          raw.video?.asr?.mode === 'gemini' || raw.video?.asr?.mode === 'whisper'
+            ? raw.video.asr.mode
+            : 'auto',
+      },
     },
     xComposer: {
       enabled: raw.xComposer?.enabled ?? def.xComposer.enabled,
@@ -242,6 +258,7 @@ export function normalizeSettings(raw?: Partial<AppSettings> | null): AppSetting
       tweetTools: raw.xComposer?.tweetTools ?? def.xComposer.tweetTools,
       cleanLinks: raw.xComposer?.cleanLinks ?? def.xComposer.cleanLinks,
       imageLightbox: raw.xComposer?.imageLightbox ?? def.xComposer.imageLightbox,
+      xVideoSubtitles: raw.xComposer?.xVideoSubtitles ?? def.xComposer.xVideoSubtitles,
       showNotes: raw.xComposer?.showNotes ?? def.xComposer.showNotes,
       composeTargetLang: isSupportedLang(raw.xComposer?.composeTargetLang)
         ? raw.xComposer!.composeTargetLang

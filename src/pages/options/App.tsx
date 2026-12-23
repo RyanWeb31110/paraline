@@ -31,6 +31,7 @@ import { loadSettings, saveSettings } from '@/core/storage';
 import type {
   ApiType,
   AppSettings,
+  AsrEngineMode,
   BilingualStyle,
   ComposePresetId,
   ComposeSiteScope,
@@ -42,6 +43,7 @@ import type {
   TranslateScope,
   UiLang,
 } from '@/core/types';
+import { WHISPER_PRESETS, normalizeWhisperUrl } from '@/core/videoAsr';
 import { ModelCombobox } from './ModelCombobox';
 
 type TabKey = 'models' | 'web' | 'media' | 'x';
@@ -67,6 +69,7 @@ export function OptionsApp() {
   });
   const importCacheRef = useRef<HTMLInputElement>(null);
   const [savedToast, setSavedToast] = useState('');
+  const [whisperHostGranted, setWhisperHostGranted] = useState(false);
 
   useEffect(() => {
     void loadSettings().then((s) => {
@@ -966,6 +969,24 @@ export function OptionsApp() {
                     </label>
 
                     <label class="flex items-center justify-between text-sm cursor-pointer">
+                      <span>{t('enableXVideoSubtitles')}</span>
+                      <input
+                        type="checkbox"
+                        class="accent-indigo-600 w-4 h-4"
+                        checked={settings.xComposer.xVideoSubtitles}
+                        onChange={() =>
+                          void commit({
+                            ...settings,
+                            xComposer: {
+                              ...settings.xComposer,
+                              xVideoSubtitles: !settings.xComposer.xVideoSubtitles,
+                            },
+                          })
+                        }
+                      />
+                    </label>
+
+                    <label class="flex items-center justify-between text-sm cursor-pointer">
                       <span>{t('enableGoogleFallback')}</span>
                       <input
                         type="checkbox"
@@ -1099,6 +1120,24 @@ export function OptionsApp() {
                   </label>
 
                   <label class="flex items-center justify-between text-sm cursor-pointer">
+                    <span>{t('enableXVideoSubtitles')}</span>
+                    <input
+                      type="checkbox"
+                      class="accent-indigo-600 w-4 h-4"
+                      checked={settings.xComposer.xVideoSubtitles}
+                      onChange={() =>
+                        void commit({
+                          ...settings,
+                          xComposer: {
+                            ...settings.xComposer,
+                            xVideoSubtitles: !settings.xComposer.xVideoSubtitles,
+                          },
+                        })
+                      }
+                    />
+                  </label>
+
+                  <label class="flex items-center justify-between text-sm cursor-pointer">
                     <span>{t('videoBilingualLabel')}</span>
                     <input
                       type="checkbox"
@@ -1153,6 +1192,157 @@ export function OptionsApp() {
                     </label>
                   </div>
                 </div>
+
+                {/* X Video AI Audio Subtitle Engine (Tier 2: Gemini Native / Whisper API) */}
+                {(() => {
+                  const asr = settings.video.asr;
+                  const readyGemini = settings.profiles.filter((p) => isProfileReady(p) && p.apiType === 'gemini');
+                  const updateAsr = (patch: Partial<AppSettings['video']['asr']>) => {
+                    setWhisperHostGranted(false);
+                    void commit({
+                      ...settings,
+                      video: {
+                        ...settings.video,
+                        asr: { ...asr, ...patch },
+                      },
+                    });
+                  };
+                  return (
+                    <div class="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3.5">
+                      <div>
+                        <div class="text-sm font-bold text-slate-900">🎙 {t('videoAsrTitle')}</div>
+                        <p class="text-xs text-slate-500 mt-0.5 leading-relaxed">{t('videoAsrDesc')}</p>
+                      </div>
+
+                      <label class="block space-y-1">
+                        <span class="text-xs font-semibold text-slate-700">{t('videoAsrModeLabel')}</span>
+                        <select
+                          value={asr.mode}
+                          class="w-full h-9 text-xs px-3 rounded-lg border border-slate-200 bg-white"
+                          onChange={(e) =>
+                            updateAsr({ mode: (e.target as HTMLSelectElement).value as AsrEngineMode })
+                          }
+                        >
+                          <option value="auto">{t('videoAsrModeAuto')}</option>
+                          <option value="gemini">{t('videoAsrModeGemini')}</option>
+                          <option value="whisper">{t('videoAsrModeWhisper')}</option>
+                        </select>
+                      </label>
+
+                      {asr.mode !== 'whisper' && (
+                        <div class="space-y-1">
+                          <span class="text-xs font-semibold text-slate-700">{t('videoAsrGeminiProfile')}</span>
+                          {readyGemini.length > 0 ? (
+                            <select
+                              value={readyGemini.some((p) => p.id === asr.geminiProfileId) ? asr.geminiProfileId : ''}
+                              class="w-full h-9 text-xs px-3 rounded-lg border border-slate-200 bg-white"
+                              onChange={(e) =>
+                                updateAsr({ geminiProfileId: (e.target as HTMLSelectElement).value })
+                              }
+                            >
+                              <option value="">{t('videoAsrGeminiAuto')}</option>
+                              {readyGemini.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {localizeProfileLabel(p, settings.uiLang)} ({p.model})
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <div class="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                              {t('videoAsrNoGeminiHint')}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {asr.mode !== 'gemini' && (
+                        <div class="space-y-2.5 pt-1 border-t border-slate-200/70">
+                          <div class="space-y-1">
+                            <span class="text-xs font-semibold text-slate-700">{t('videoAsrWhisperPreset')}</span>
+                            <div class="flex flex-wrap gap-1.5">
+                              {WHISPER_PRESETS.map((preset) => {
+                                const active =
+                                  normalizeWhisperUrl(asr.whisperBase) === normalizeWhisperUrl(preset.base);
+                                return (
+                                  <button
+                                    key={preset.id}
+                                    type="button"
+                                    class={`px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition ${
+                                      active
+                                        ? 'border-indigo-500 bg-indigo-50 text-indigo-700'
+                                        : 'border-slate-200 bg-white text-slate-600 hover:border-indigo-300'
+                                    }`}
+                                    onClick={() =>
+                                      updateAsr({ whisperBase: preset.base, whisperModel: preset.model })
+                                    }
+                                  >
+                                    {preset.name}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          <div class="grid grid-cols-2 gap-3">
+                            <label class="block space-y-1">
+                              <span class="text-xs font-semibold text-slate-700">{t('videoAsrWhisperBase')}</span>
+                              <input
+                                type="url"
+                                value={asr.whisperBase}
+                                placeholder="https://api.groq.com/openai/v1/audio/transcriptions"
+                                class="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-mono"
+                                onInput={(e) =>
+                                  updateAsr({ whisperBase: (e.target as HTMLInputElement).value })
+                                }
+                              />
+                            </label>
+
+                            <label class="block space-y-1">
+                              <span class="text-xs font-semibold text-slate-700">{t('videoAsrWhisperModel')}</span>
+                              <input
+                                type="text"
+                                value={asr.whisperModel}
+                                placeholder="whisper-large-v3-turbo"
+                                class="w-full text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-mono"
+                                onInput={(e) =>
+                                  updateAsr({ whisperModel: (e.target as HTMLInputElement).value })
+                                }
+                              />
+                            </label>
+                          </div>
+
+                          <div class="space-y-1">
+                            <span class="text-xs font-semibold text-slate-700">{t('videoAsrWhisperKey')}</span>
+                            <div class="flex items-center gap-2">
+                              <input
+                                type="password"
+                                value={asr.whisperApiKey}
+                                placeholder="gsk_... / sk-..."
+                                class="flex-1 text-xs px-3 py-2 rounded-lg border border-slate-200 bg-white font-mono"
+                                onInput={(e) =>
+                                  updateAsr({ whisperApiKey: (e.target as HTMLInputElement).value })
+                                }
+                              />
+                              <button
+                                type="button"
+                                class="px-3 py-2 rounded-lg border border-slate-300 bg-white hover:border-indigo-400 text-xs font-semibold text-slate-700 cursor-pointer shrink-0"
+                                onClick={async () => {
+                                  try {
+                                    const origin = new URL(normalizeWhisperUrl(asr.whisperBase)).origin + '/*';
+                                    const ok = await chrome.permissions.request({ origins: [origin] });
+                                    setWhisperHostGranted(Boolean(ok));
+                                  } catch {}
+                                }}
+                              >
+                                {whisperHostGranted ? t('videoAsrHostGranted') : t('videoAsrGrantHost')}
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
                 <div class="rounded-xl border border-indigo-100 bg-indigo-50/50 p-4 flex items-center justify-between gap-4">
                   <div>

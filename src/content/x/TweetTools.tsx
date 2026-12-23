@@ -2,7 +2,7 @@ import { render } from 'preact';
 import { createTranslator } from '@/core/i18n';
 import type { AppSettings, UiLang } from '@/core/types';
 import { extractCardText, extractTweetText, type XTheme } from './TweetTranslator';
-import { findTweetArticles, findTweetTextElements } from './xDom';
+import { findTweetActionBar, findTweetArticles, findTweetTextElements } from './xDom';
 import { xTweetStore, type XTweetMediaItem, type XTweetRecord } from './xStore';
 import {
   cleanTweetCanonicalUrl,
@@ -367,11 +367,50 @@ async function copyTextWithFallback(text: string): Promise<boolean> {
   }
 }
 
-export async function triggerDirectDownload(url: string, filename: string): Promise<void> {
+export async function triggerDirectDownload(
+  url: string,
+  filename: string,
+  onProgress?: (label: string) => void,
+): Promise<void> {
   try {
+    onProgress?.('…');
     const resp = await fetch(url, { mode: 'cors', credentials: 'omit' });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const blob = await resp.blob();
+
+    const totalBytes = Number(resp.headers.get('content-length') || 0);
+    let blob: Blob;
+
+    if (resp.body && typeof resp.body.getReader === 'function') {
+      const reader = resp.body.getReader();
+      const chunks: BlobPart[] = [];
+      let loaded = 0;
+      let lastReport = 0;
+
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          loaded += value.byteLength;
+          const now = Date.now();
+          if (onProgress && now - lastReport >= 120) {
+            lastReport = now;
+            if (totalBytes > 0) {
+              const pct = Math.min(99, Math.max(1, Math.round((loaded / totalBytes) * 100)));
+              onProgress(`${pct}%`);
+            } else {
+              const mb = loaded / (1024 * 1024);
+              onProgress(mb >= 1 ? `${mb.toFixed(1)}M` : `${Math.max(1, Math.round(loaded / 1024))}K`);
+            }
+          }
+        }
+      }
+      const mime = resp.headers.get('content-type') || 'application/octet-stream';
+      blob = new Blob(chunks, { type: mime });
+    } else {
+      blob = await resp.blob();
+    }
+
     const objUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = objUrl;
@@ -398,6 +437,7 @@ interface ToolBarProps {
   mdDone: boolean;
   threadDone: boolean;
   dlState: 'idle' | 'busy' | 'done';
+  dlProgress: string;
   onCopyMd: () => void;
   onCopyThread: () => void;
   onDownloadMedia: () => void;
@@ -491,6 +531,8 @@ function TweetToolBarView(props: ToolBarProps) {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
               <polyline points="20 6 9 17 4 12" />
             </svg>
+          ) : props.dlState === 'busy' ? (
+            <span class="plx-tl-count">{props.dlProgress || '…'}</span>
           ) : (
             <>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
@@ -516,6 +558,7 @@ interface WidgetSlot {
   mdDone: boolean;
   threadDone: boolean;
   dlState: 'idle' | 'busy' | 'done';
+  dlProgress: string;
 }
 
 export class XTweetTools {
@@ -613,8 +656,8 @@ export class XTweetTools {
     const seenIds = new Set<string>();
 
     for (const art of findTweetArticles()) {
-      // Skip nested quote articles when collecting top-level thread tweets
-      if (art.parentElement?.closest('article')) continue;
+      // Skip nested quote-card articles (which have no engagement action bar), while keeping retweeted articles
+      if (!findTweetActionBar(art)) continue;
       const info = extractArticleStatusInfo(art);
       if (!info || seenIds.has(info.id)) continue;
       const rec = xTweetStore.get(info.id);
@@ -658,6 +701,7 @@ export class XTweetTools {
         mdDone={slot.mdDone}
         threadDone={slot.threadDone}
         dlState={slot.dlState}
+        dlProgress={slot.dlProgress}
         onCopyMd={() => {
           const md = formatTweetMarkdown(buildMarkdownInputForArticle(slot.article, slot.statusId, slot.handle));
           void copyTextWithFallback(md).then((ok) => {
@@ -689,6 +733,7 @@ export class XTweetTools {
           const list = this.getMediaForSlot(slot);
           if (list.length === 0 || slot.dlState === 'busy') return;
           slot.dlState = 'busy';
+          slot.dlProgress = '0%';
           this.renderSlot(slot);
 
           const rec: XTweetRecord | undefined = xTweetStore.get(slot.statusId);
@@ -699,12 +744,17 @@ export class XTweetTools {
               const item = list[i];
               const ext = guessMediaExt(item);
               const suffix = list.length > 1 ? `_${i + 1}` : '';
-              await triggerDirectDownload(item.bestUrl, `${safeHandle}_${slot.statusId}${suffix}.${ext}`);
+              const prefix = list.length > 1 ? `${i + 1}/${list.length} ` : '';
+              await triggerDirectDownload(item.bestUrl, `${safeHandle}_${slot.statusId}${suffix}.${ext}`, (lbl) => {
+                slot.dlProgress = `${prefix}${lbl}`;
+                this.renderSlot(slot);
+              });
               if (i < list.length - 1) {
                 await new Promise((r) => window.setTimeout(r, 220));
               }
             }
             slot.dlState = 'done';
+            slot.dlProgress = '';
             this.renderSlot(slot);
             window.setTimeout(() => {
               slot.dlState = 'idle';
@@ -729,57 +779,60 @@ export class XTweetTools {
     }
 
     for (const article of findTweetArticles()) {
-      // Only attach the tool strip to top-level tweet articles (not nested quote articles)
-      if (article.parentElement?.closest('article')) continue;
+      try {
+        const info = extractArticleStatusInfo(article);
+        if (!info) continue;
 
-      const info = extractArticleStatusInfo(article);
-      if (!info) continue;
+        // Only articles with a real engagement action bar get the inline tool strip
+        // (naturally skips quote-tweet preview cards while supporting New X retweets wrapped in an outer <article>)
+        const actionBar = findTweetActionBar(article);
+        if (!actionBar) continue;
 
-      const groups = [...article.querySelectorAll<HTMLElement>('[role="group"]')].filter(
-        (g) => g.closest('article') === article,
-      );
-      const actionBar = groups[groups.length - 1];
-      if (!actionBar) continue;
+        let slot = this.slotByArticle.get(article);
+        if (!slot || !slot.host.isConnected) {
+          const host = document.createElement('div');
+          host.className = 'plx-tl-host';
+          host.setAttribute('data-paraline-ignore', '1');
+          // Must set position:relative + high z-index so X's stretched overlay <a href="/status/..."> never covers our buttons
+          host.style.cssText =
+            'display:inline-flex;align-items:center;align-self:center;margin-left:4px;flex-shrink:0;position:relative;z-index:20;pointer-events:auto;';
+          host.addEventListener('click', (e) => e.stopPropagation());
+          host.addEventListener('mousedown', (e) => e.stopPropagation());
+          host.addEventListener('pointerdown', (e) => e.stopPropagation());
 
-      let slot = this.slotByArticle.get(article);
-      if (!slot || !slot.host.isConnected) {
-        const host = document.createElement('div');
-        host.className = 'plx-tl-host';
-        host.setAttribute('data-paraline-ignore', '1');
-        // Must set position:relative + high z-index so X's stretched overlay <a href="/status/..."> never covers our buttons
-        host.style.cssText =
-          'display:inline-flex;align-items:center;align-self:center;margin-left:4px;flex-shrink:0;position:relative;z-index:20;pointer-events:auto;';
-        host.addEventListener('click', (e) => e.stopPropagation());
-        host.addEventListener('mousedown', (e) => e.stopPropagation());
-        host.addEventListener('pointerdown', (e) => e.stopPropagation());
+          const shadow = host.attachShadow({ mode: 'open' });
+          const style = document.createElement('style');
+          style.textContent = TOOLS_CSS;
+          const mount = document.createElement('div');
+          shadow.append(style, mount);
 
-        const shadow = host.attachShadow({ mode: 'open' });
-        const style = document.createElement('style');
-        style.textContent = TOOLS_CSS;
-        const mount = document.createElement('div');
-        shadow.append(style, mount);
+          // Mount inline at the right end of X's native action bar ([role="group"]) for zero extra vertical height
+          actionBar.appendChild(host);
 
-        // Mount inline at the right end of X's native action bar ([role="group"]) for zero extra vertical height
-        actionBar.appendChild(host);
+          slot = {
+            article,
+            host,
+            mount,
+            statusId: info.id,
+            handle: info.handle,
+            mdDone: false,
+            threadDone: false,
+            dlState: 'idle',
+            dlProgress: '',
+          };
+          this.slotByArticle.set(article, slot);
+          this.mountedSlots.add(slot);
+        } else {
+          slot.statusId = info.id;
+          slot.handle = info.handle;
+          // Re-anchor if X replaced the actionBar DOM node or if host was previously mounted before the real bar appeared
+          if (slot.host.parentElement !== actionBar) {
+            actionBar.appendChild(slot.host);
+          }
+        }
 
-        slot = {
-          article,
-          host,
-          mount,
-          statusId: info.id,
-          handle: info.handle,
-          mdDone: false,
-          threadDone: false,
-          dlState: 'idle',
-        };
-        this.slotByArticle.set(article, slot);
-        this.mountedSlots.add(slot);
-      } else {
-        slot.statusId = info.id;
-        slot.handle = info.handle;
-      }
-
-      this.renderSlot(slot);
+        this.renderSlot(slot);
+      } catch {}
     }
   }
 }

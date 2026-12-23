@@ -69,7 +69,9 @@ Most translation extensions only help you **read**, lock modern AI models behind
 - **One-Click Post, Preview Card & Bio Translation**: Subtle button under foreign-language posts, embedded X Article preview cards (linked single-batch translation with the parent post, or standalone button when there is no foreign lead-in text), profile bios, and sidebar user cards. Streams a Light/Dim/Dark-adaptive card with **Hide Original**, Copy, Retry, and Collapse.
 - **X Articles (Long-Form) Progressive Translation**: Frosted-glass sticky progress bar (`Scroll translate (8/36)`), scroll-on-demand 1-screen preload, Pause/Resume, Hide Original toggle, and one-click Restore.
 - **Instant Auto-Restore**: Revisiting previously translated posts, cards, or articles auto-expands from local cache at **0 tokens**.
-- **5-Style Native Post Composer**: Generate only via the writing button or shortcut. Select a variant to insert it, or Restore Original to undo. Native Post, Reply and `Cmd/Ctrl + Enter` use the current draft without interception or automated posting.
+- **5-Style Native Post Composer & Smart `# Tags`**: Generate 5 native-level variants or context-inferred `#` hashtags (broad / niche / entity) that coexist seamlessly without jumping scroll position. Select a variant to insert it, or Restore Original to undo.
+- **X Video Bilingual Subtitles (Native CC + On-Demand AI Audio Subtitles)**: Automatically translates native X CC/WebVTT captions, and adds a one-click **`🎙 AI Subs`** button on any X video (including quote tweets and HLS streams) with real-time progress bar, streaming cues, Gemini Native Audio / Whisper API support (Groq / OpenAI / SiliconFlow), and local IndexedDB caching.
+- **X Reading & Creator Toolkit**: Drag-to-reorder multi-image composer uploads, impression velocity badges & Golden Reply Window leaderboard, one-click Markdown / Thread / X Article export, lossless photo & video download with live progress, clean `t.co` link expansion, and an enhanced zoom/long-image lightbox.
 
 ### 3. Site-Aware 5-Style Multilingual Writer (`⌥E` / `Alt+E`, 20+ Languages)
 - Draft in **any language** and stream **5 genuinely distinct native-level versions** in any of 20 global languages (English, Simplified/Traditional Chinese, Japanese, Korean, Spanish, French, German, Portuguese, Russian, Italian, Arabic, Hindi, Thai, Vietnamese, Indonesian, Turkish, Polish, Dutch, Ukrainian).
@@ -111,7 +113,7 @@ git clone https://github.com/RyanWeb31110/paraline.git
 cd paraline
 pnpm install
 pnpm run build     # Output unpacked extension to dist/
-pnpm run zip       # Package release/paraline-v0.5.8.zip
+pnpm run zip       # Package release/paraline-v0.6.0.zip
 pnpm test:extension # Playwright Chromium or CHROMIUM_PATH pointing to Chrome for Testing
 pnpm run test      # Run unit tests
 ```

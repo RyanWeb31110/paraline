@@ -25,7 +25,11 @@
 
       // New Tailwind X: native React controlled <textarea> / <input>
       if (ed instanceof HTMLTextAreaElement || ed instanceof HTMLInputElement) {
-        ed.focus();
+        try {
+          ed.focus({ preventScroll: true });
+        } catch {
+          ed.focus();
+        }
         const proto = ed instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
         const desc = Object.getOwnPropertyDescriptor(proto, 'value');
         const prev = ed.value;
@@ -77,7 +81,11 @@
 
       // Generic contenteditable fallback
       if (ed.isContentEditable) {
-        ed.focus();
+        try {
+          ed.focus({ preventScroll: true });
+        } catch {
+          ed.focus();
+        }
         const sel = window.getSelection();
         if (sel) {
           const range = document.createRange();
@@ -235,11 +243,13 @@
     addUrls(legacy.entities?.urls);
     addUrls(noteRes.entity_set?.urls);
 
-    // Media entities (orig photos + highest-bitrate MP4 video/GIF; supports both Relay media_entities2 and legacy.extended_entities.media)
+    // Media entities (orig photos + highest-bitrate MP4 video/GIF + lowest-bitrate MP4 for fast audio extraction + HLS fallback)
     const media: Array<{
       type: 'photo' | 'video' | 'animated_gif';
       url: string;
       bestUrl: string;
+      audioUrl?: string;
+      hlsUrl?: string;
       width?: number;
       height?: number;
     }> = [];
@@ -248,11 +258,14 @@
       type: 'photo' | 'video' | 'animated_gif';
       url: string;
       bestUrl: string;
+      audioUrl?: string;
+      hlsUrl?: string;
       width?: number;
       height?: number;
     }) => {
-      if (!item.bestUrl || mediaSeen.has(item.bestUrl)) return;
-      mediaSeen.add(item.bestUrl);
+      const dedupeKey = item.bestUrl || item.hlsUrl || item.url;
+      if (!dedupeKey || mediaSeen.has(dedupeKey)) return;
+      mediaSeen.add(dedupeKey);
       media.push(item);
     };
 
@@ -268,27 +281,52 @@
         const mType: 'photo' | 'video' | 'animated_gif' = isVideo ? 'video' : isGif ? 'animated_gif' : 'photo';
 
         const thumbUrl = String(
-          info.original_img_url || info.preview_image?.original_img_url || mo.media_url_https || mo.media_url || '',
+          info.original_img_url ||
+            info.preview_image?.original_img_url ||
+            mo.media_url_https ||
+            mo.media_url ||
+            '',
         ).trim();
         let bestUrl = thumbUrl ? toOrigPhotoUrl(thumbUrl) : '';
+        let audioUrl: string | undefined;
+        let hlsUrl: string | undefined;
 
         const variants: AnyObj[] = Array.isArray(info.variants)
           ? info.variants
-          : Array.isArray(mo.video_info?.variants)
-            ? mo.video_info.variants
-            : [];
+          : Array.isArray(info.video_info?.variants)
+            ? info.video_info.variants
+            : Array.isArray(mo.video_info?.variants)
+              ? mo.video_info.variants
+              : Array.isArray(mo.media_results?.result?.variants)
+                ? mo.media_results.result.variants
+                : [];
         if (mType === 'video' || mType === 'animated_gif' || variants.length > 0) {
           const mp4s = variants
-            .filter((v) => v && /mp4/i.test(String(v.content_type || '')) && typeof v.url === 'string')
+            .filter((v) => v && /mp4/i.test(String(v.content_type || v.url || '')) && typeof v.url === 'string')
             .sort((a, b) => (Number(b.bit_rate ?? b.bitrate) || 0) - (Number(a.bit_rate ?? a.bitrate) || 0));
-          if (mp4s.length > 0) bestUrl = String(mp4s[0].url);
+          if (mp4s.length > 0) {
+            bestUrl = String(mp4s[0].url);
+            audioUrl = String(mp4s[mp4s.length - 1].url);
+          }
+          const hls = variants.find(
+            (v) =>
+              v &&
+              typeof v.url === 'string' &&
+              (/mpegurl|m3u8/i.test(String(v.content_type || '')) || /\.m3u8(?:\?|$)/i.test(v.url)),
+          );
+          if (hls) {
+            hlsUrl = String(hls.url);
+            if (!bestUrl) bestUrl = hlsUrl;
+          }
         }
 
-        if (bestUrl) {
+        if (bestUrl || hlsUrl) {
           pushMedia({
             type: variants.length > 0 && mType === 'photo' ? 'video' : mType,
-            url: thumbUrl || bestUrl,
-            bestUrl,
+            url: thumbUrl || bestUrl || hlsUrl || '',
+            bestUrl: bestUrl || hlsUrl || '',
+            audioUrl,
+            hlsUrl,
             width: Number(info.original_img_width || mo.original_info?.width) || undefined,
             height: Number(info.original_img_height || mo.original_info?.height) || undefined,
           });
@@ -297,10 +335,17 @@
     };
 
     parseRelayMediaList(node.media_entities2);
+    parseRelayMediaList(node.media_entities);
+    parseRelayMediaList(details.media_entities);
     parseRelayMediaList(legacy.extended_entities?.media);
     parseRelayMediaList(legacy.entities?.media);
 
-    const quotedRes = unwrapTweetNode(node.quoted_status_result?.result || node.quoted_result?.result);
+    const quotedRes = unwrapTweetNode(
+      node.quoted_status_result?.result ||
+        node.quoted_result?.result ||
+        node.quoted_tweet_results?.result ||
+        node.quoted_tweet_result?.result,
+    );
     const quotedTweetId = quotedRes ? resolveTweetId(quotedRes) || undefined : undefined;
 
     // Embedded X Article metadata/content (if present on Tweet node)
@@ -536,9 +581,50 @@
     } catch {}
   }
 
+  const MAX_VTT_BUFFER = 40;
+  const capturedVtts = new Map<string, string>();
+  const capturedMediaUrls = new Set<string>();
+
   function isXApiUrl(url: string): boolean {
     if (!url) return false;
     return /\/(?:i\/api\/)?(?:graphql|2\/timeline|2\/search|2\/notifications|1\.1\/statuses)\//i.test(url);
+  }
+
+  function isXVttUrl(url: string): boolean {
+    if (!url) return false;
+    return /\.vtt(?:\?|#|$)/i.test(url) || (/twimg\.com/i.test(url) && /\/subtitles\//i.test(url));
+  }
+
+  function isXVideoMediaUrl(url: string): boolean {
+    if (!url) return false;
+    return /video\.twimg\.com/i.test(url) && /\.(?:mp4|m3u8)(?:\?|#|$)/i.test(url);
+  }
+
+  function recordMediaUrl(url: string) {
+    if (!isXVideoMediaUrl(url) || capturedMediaUrls.has(url)) return;
+    capturedMediaUrls.add(url);
+    if (capturedMediaUrls.size > 300) {
+      const first = capturedMediaUrls.values().next().value;
+      if (first) capturedMediaUrls.delete(first);
+    }
+    try {
+      document.dispatchEvent(new CustomEvent('paraline:x-media-urls', { detail: JSON.stringify([url]) }));
+    } catch {}
+  }
+
+  function handleVttText(text: string, sourceUrl: string) {
+    if (!text || text.length < 16) return;
+    if (!text.includes('-->') && !text.trimStart().startsWith('WEBVTT')) return;
+    if (capturedVtts.has(sourceUrl)) capturedVtts.delete(sourceUrl);
+    capturedVtts.set(sourceUrl, text);
+    while (capturedVtts.size > MAX_VTT_BUFFER) {
+      const first = capturedVtts.keys().next().value;
+      if (!first) break;
+      capturedVtts.delete(first);
+    }
+    try {
+      document.dispatchEvent(new CustomEvent('paraline:x-vtt', { detail: JSON.stringify({ url: sourceUrl, vtt: text }) }));
+    } catch {}
   }
 
   function handleJsonText(text: string, sourceUrl = '') {
@@ -561,12 +647,28 @@
 
   // Reply to pull request from isolated world on startup
   document.addEventListener('paraline:x-tweets-pull', () => {
-    if (capturedById.size === 0) return;
-    try {
-      document.dispatchEvent(
-        new CustomEvent('paraline:x-tweets', { detail: JSON.stringify([...capturedById.values()]) }),
-      );
-    } catch {}
+    if (capturedById.size > 0) {
+      try {
+        document.dispatchEvent(
+          new CustomEvent('paraline:x-tweets', { detail: JSON.stringify([...capturedById.values()]) }),
+        );
+      } catch {}
+    }
+    if (capturedMediaUrls.size > 0) {
+      try {
+        document.dispatchEvent(
+          new CustomEvent('paraline:x-media-urls', { detail: JSON.stringify([...capturedMediaUrls]) }),
+        );
+      } catch {}
+    }
+  });
+
+  document.addEventListener('paraline:x-vtt-pull', () => {
+    for (const [url, vtt] of capturedVtts.entries()) {
+      try {
+        document.dispatchEvent(new CustomEvent('paraline:x-vtt', { detail: JSON.stringify({ url, vtt }) }));
+      } catch {}
+    }
   });
 
   // Hook window.fetch passively (never mutates response)
@@ -574,6 +676,7 @@
     const origFetch = window.fetch.bind(window);
     window.fetch = function (input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input?.url || '';
+      if (isXVideoMediaUrl(url)) recordMediaUrl(url);
       const promise = origFetch(input, init);
       if (isXApiUrl(url)) {
         promise
@@ -585,6 +688,17 @@
               .clone()
               .text()
               .then((t) => handleJsonText(t, url))
+              .catch(() => {});
+          })
+          .catch(() => {});
+      } else if (isXVttUrl(url)) {
+        promise
+          .then((resp) => {
+            if (!resp || !resp.ok) return;
+            resp
+              .clone()
+              .text()
+              .then((t) => handleVttText(t, url))
               .catch(() => {});
           })
           .catch(() => {});
@@ -604,6 +718,7 @@
     };
     XMLHttpRequest.prototype.send = function (body?: Document | XMLHttpRequestBodyInit | null) {
       const reqUrl = String((this as AnyObj).__plxUrl || '');
+      if (isXVideoMediaUrl(reqUrl)) recordMediaUrl(reqUrl);
       if (isXApiUrl(reqUrl)) {
         this.addEventListener('load', () => {
           try {
@@ -614,6 +729,14 @@
                 const records = scanGraphQLPayload(this.response, reqUrl);
                 if (records.length > 0) publishRecords(records);
               }
+            }
+          } catch {}
+        });
+      } else if (isXVttUrl(reqUrl)) {
+        this.addEventListener('load', () => {
+          try {
+            if (this.status >= 200 && this.status < 300 && (!this.responseType || this.responseType === 'text')) {
+              handleVttText(this.responseText, reqUrl);
             }
           } catch {}
         });

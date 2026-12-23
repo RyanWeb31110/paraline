@@ -10,6 +10,8 @@ export interface XTweetMediaItem {
   type: 'photo' | 'video' | 'animated_gif';
   url: string;
   bestUrl: string;
+  audioUrl?: string; // lowest-bitrate MP4 for fast audio extraction
+  hlsUrl?: string; // HLS .m3u8 playlist fallback
   width?: number;
   height?: number;
 }
@@ -46,6 +48,7 @@ const MAX_TWEETS = 2000;
 class XTweetDataStore {
   private byId = new Map<string, XTweetRecord>();
   private urlMap = new Map<string, string>(); // short t.co URL -> expanded URL
+  private observedMediaUrls = new Set<string>(); // passively observed video.twimg.com .mp4 / .m3u8 URLs
   private listeners = new Set<StoreListener>();
   private started = false;
 
@@ -64,7 +67,26 @@ class XTweetDataStore {
       } catch {}
     });
 
-    // Pull any tweets already captured by MAIN world before document_idle
+    document.addEventListener('paraline:x-media-urls', (e) => {
+      try {
+        const raw = (e as CustomEvent<string>).detail;
+        if (!raw) return;
+        const urls = JSON.parse(raw) as string[];
+        if (Array.isArray(urls)) {
+          for (const u of urls) {
+            if (typeof u === 'string' && u) {
+              this.observedMediaUrls.add(u);
+              if (this.observedMediaUrls.size > 400) {
+                const first = this.observedMediaUrls.values().next().value;
+                if (first) this.observedMediaUrls.delete(first);
+              }
+            }
+          }
+        }
+      } catch {}
+    });
+
+    // Pull any tweets & media URLs already captured by MAIN world before document_idle
     document.dispatchEvent(new CustomEvent('paraline:x-tweets-pull'));
   }
 
@@ -139,6 +161,10 @@ class XTweetDataStore {
 
   getUrlMap(): ReadonlyMap<string, string> {
     return this.urlMap;
+  }
+
+  getObservedMediaUrls(): string[] {
+    return [...this.observedMediaUrls];
   }
 
   subscribe(fn: StoreListener): () => void {
