@@ -55,16 +55,22 @@ function decodeBasicEntities(s: string): string {
     .replace(/&nbsp;/g, ' ');
 }
 
-export function parseTimestampToMs(raw: string | number): number {
+export function parseTimestampToMs(raw: string | number, maxDurationSec?: number): number {
   if (typeof raw === 'number' && Number.isFinite(raw)) {
     if (raw < 0) return 0;
-    // Heuristic: values <= 7200 are seconds (videos up to 2h); huge integers are already ms
+    if (maxDurationSec && maxDurationSec > 0) {
+      // Deterministic ms-vs-sec check when clip duration is known
+      return raw > maxDurationSec * 10 ? Math.round(raw) : Math.round(raw * 1000);
+    }
     return raw > 7200 ? Math.round(raw) : Math.round(raw * 1000);
   }
   const s = String(raw || '').trim().replace(',', '.');
   if (!s) return NaN;
   if (/^\d+(?:\.\d+)?$/.test(s)) {
     const n = parseFloat(s);
+    if (maxDurationSec && maxDurationSec > 0) {
+      return n > maxDurationSec * 10 ? Math.round(n) : Math.round(n * 1000);
+    }
     return n > 7200 ? Math.round(n) : Math.round(n * 1000);
   }
   const parts = s.split(':').map((p) => parseFloat(p));
@@ -76,6 +82,13 @@ export function parseTimestampToMs(raw: string | number): number {
     return Math.round((parts[0] * 60 + parts[1]) * 1000);
   }
   return NaN;
+}
+
+function formatMmSs(sec: number): string {
+  const s = Math.max(0, sec);
+  const mm = Math.floor(s / 60);
+  const rem = s - mm * 60;
+  return `${String(mm).padStart(2, '0')}:${rem < 10 ? '0' : ''}${rem.toFixed(1)}`;
 }
 
 /**
@@ -143,21 +156,29 @@ function stripThinkingAndFences(raw: string): string {
     .trim();
 }
 
-function normalizeCueObj(raw: unknown): TimedSubtitleCue | null {
+function normalizeCueObj(raw: unknown, maxDurationSec?: number): TimedSubtitleCue | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
   const startRaw = o.s ?? o.start ?? o.startSec ?? o.startMs ?? o.from;
   const endRaw = o.e ?? o.end ?? o.endSec ?? o.endMs ?? o.to;
-  const startMs = parseTimestampToMs(startRaw as string | number);
-  const endMs = parseTimestampToMs(endRaw as string | number);
+  const startMs = parseTimestampToMs(startRaw as string | number, maxDurationSec);
+  const endMs = parseTimestampToMs(endRaw as string | number, maxDurationSec);
   if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) return null;
 
   const orig = String(o.orig ?? o.original ?? o.src ?? o.text ?? o.o ?? '').replace(/\s+/g, ' ').trim();
   const trans = String(o.trans ?? o.translation ?? o.translated ?? o.t ?? '').replace(/\s+/g, ' ').trim();
   if (!orig && !trans) return null;
 
-  const safeStart = Math.max(0, startMs);
-  const safeEnd = Math.max(safeStart + 500, endMs);
+  const maxMs = maxDurationSec && maxDurationSec > 0 ? Math.round(maxDurationSec * 1000) : 0;
+  let safeStart = Math.max(0, startMs);
+  if (maxMs > 0 && safeStart >= maxMs) {
+    if (safeStart > maxMs + 6000) return null;
+    safeStart = Math.max(0, maxMs - 800);
+  }
+  let safeEnd = Math.max(safeStart + 450, endMs);
+  if (maxMs > 0) safeEnd = Math.min(maxMs, safeEnd);
+  if (safeEnd <= safeStart) safeEnd = safeStart + 450;
+
   return {
     startMs: safeStart,
     endMs: safeEnd,
@@ -168,17 +189,17 @@ function normalizeCueObj(raw: unknown): TimedSubtitleCue | null {
 
 /**
  * Tolerant parser for Gemini multimodal timed bilingual subtitle output.
- * Handles clean JSON arrays, markdown-fenced JSON, <think> preambles, truncated JSON arrays,
- * and `[00:01.0 - 00:04.2] orig || trans` line format fallback.
+ * Handles MM:SS.m strings or numeric seconds, clean JSON arrays, markdown-fenced JSON,
+ * <think> preambles, truncated JSON arrays, and `[00:01.0 - 00:04.2] orig || trans` line format.
  */
-export function parseGeminiSubtitleJson(raw: string): TimedSubtitleCue[] {
+export function parseGeminiSubtitleJson(raw: string, maxDurationSec?: number): TimedSubtitleCue[] {
   const cleaned = stripThinkingAndFences(raw);
   if (!cleaned) return [];
 
   const out: TimedSubtitleCue[] = [];
   const pushValid = (arr: unknown[]) => {
     for (const item of arr) {
-      const cue = normalizeCueObj(item);
+      const cue = normalizeCueObj(item, maxDurationSec);
       if (cue) out.push(cue);
     }
   };
@@ -201,7 +222,7 @@ export function parseGeminiSubtitleJson(raw: string): TimedSubtitleCue[] {
     const objMatches = cleaned.match(/\{[^{}]*\}/g) || [];
     for (const m of objMatches) {
       try {
-        const cue = normalizeCueObj(JSON.parse(m));
+        const cue = normalizeCueObj(JSON.parse(m), maxDurationSec);
         if (cue) out.push(cue);
       } catch {}
     }
@@ -215,29 +236,35 @@ export function parseGeminiSubtitleJson(raw: string): TimedSubtitleCue[] {
         /^\s*\[?\s*(\d{1,2}:\d{2}(?::\d{2})?(?:\.\d{1,3})?|\d+(?:\.\d+)?)\s*(?:-|-->|–|to)\s*(\d{1,2}:\d{2}(?::\d{2})?(?:\.\d{1,3})?|\d+(?:\.\d+)?)\s*\]?\s*[:\-]?\s*(.+)$/,
       );
       if (!m) continue;
-      const startMs = parseTimestampToMs(m[1]);
-      const endMs = parseTimestampToMs(m[2]);
+      const startMs = parseTimestampToMs(m[1], maxDurationSec);
+      const endMs = parseTimestampToMs(m[2], maxDurationSec);
       if (!Number.isFinite(startMs) || !Number.isFinite(endMs)) continue;
       const body = m[3].trim();
       const parts = body.split(/\s*\|\|\s*|\s*\|\s*/);
       const orig = (parts[0] || '').trim();
       const trans = (parts[1] || orig).trim();
       if (!orig) continue;
-      out.push({
-        startMs: Math.max(0, startMs),
-        endMs: Math.max(startMs + 500, endMs),
-        orig,
-        trans,
-      });
+      const maxMs = maxDurationSec && maxDurationSec > 0 ? Math.round(maxDurationSec * 1000) : 0;
+      const safeStart = Math.max(0, startMs);
+      if (maxMs > 0 && safeStart >= maxMs) continue;
+      const safeEnd = maxMs > 0 ? Math.min(maxMs, Math.max(safeStart + 450, endMs)) : Math.max(safeStart + 450, endMs);
+      out.push({ startMs: safeStart, endMs: safeEnd, orig, trans });
     }
   }
 
-  return out.sort((a, b) => a.startMs - b.startMs);
+  out.sort((a, b) => a.startMs - b.startMs);
+  // Prevent overlapping cues from hiding each other
+  for (let i = 0; i < out.length - 1; i++) {
+    if (out[i].endMs > out[i + 1].startMs) {
+      out[i].endMs = Math.max(out[i].startMs + 350, out[i + 1].startMs - 40);
+    }
+  }
+  return out;
 }
 
 /**
  * Route A: Single-shot audio transcription + bilingual translation via Gemini Native REST API.
- * Streams cues progressively and reports real-time progress via `onProgress`.
+ * Uses MM:SS.m timestamps (Gemini's native audio time format) and short <=34s chunks for tight lip-sync.
  */
 export async function transcribeAndTranslateWithGemini(
   profile: ModelProfile,
@@ -256,29 +283,31 @@ export async function transcribeAndTranslateWithGemini(
   },
 ): Promise<TimedSubtitleCue[]> {
   const langMeta = getLangMeta(opts.targetLang);
+  const durStr = opts.durationSec && opts.durationSec > 0 ? opts.durationSec.toFixed(1) : '30.0';
   const system = [
-    'You are an expert subtitle transcriber and translator for short social-media videos.',
-    `Listen carefully to the audio, transcribe spoken dialogue accurately into short subtitle segments (2–6 seconds each), and translate every segment naturally into ${langMeta.promptName}.`,
-    'Rules:',
+    'You are a precision subtitle transcriber and translator.',
+    `Listen to this short audio clip (0.0s to ${durStr}s), transcribe all spoken speech into short subtitle cues (2–5 seconds each), and translate every cue naturally into ${langMeta.promptName}.`,
+    'Strict timing & format rules:',
     '1. Output ONLY a valid JSON array — no markdown fences, no commentary.',
-    '2. Each element MUST have exact keys: {"s": start_seconds_number, "e": end_seconds_number, "orig": "spoken words in original language", "trans": "natural concise subtitle in target language"}.',
-    '3. Keep timestamps tightly aligned to when each phrase is spoken. Use concise, subtitle-friendly phrasing.',
-    '4. If the spoken audio is already in the target language, still return the cues with cleaned subtitles in "trans" and verbatim words in "orig".',
-    '5. If there is no spoken speech at all (only music/silence/sound effects), return [].',
+    `2. Each element MUST use numeric seconds from 0.0 to ${durStr} with 1 decimal place: {"s":1.2,"e":4.5,"orig":"spoken words","trans":"natural subtitle in target language"}.`,
+    '3. Keep timestamps tightly synchronized to the exact moment speech starts and stops in this clip. Do NOT shift speech to 0.0 if there is intro silence or music — record the true second offset.',
+    `4. Never exceed ${durStr} seconds. Keep cues strictly non-overlapping and chronological.`,
+    '5. If speech is already in the target language, still return the cues with cleaned subtitles in "trans" and verbatim words in "orig".',
+    '6. Only return [] if there is truly zero human speech in the clip.',
   ].join('\n');
 
   const userParts: string[] = [
     `Target subtitle language: ${langMeta.promptName} (${langMeta.native}).`,
   ];
   if (opts.durationSec && opts.durationSec > 0) {
-    userParts.push(`Audio duration: ${opts.durationSec.toFixed(1)}s.`);
+    userParts.push(`Exact audio clip duration: ${durStr} seconds (0.0 to ${durStr}).`);
   }
   if (opts.context && opts.context.trim()) {
     userParts.push(
-      `Post text context (use for accurate names, technical terms, and product acronyms):\n${opts.context.trim().slice(0, 600)}`,
+      `Post text context (use for accurate names, technical terms, and acronyms):\n${opts.context.trim().slice(0, 600)}`,
     );
   }
-  userParts.push('Return the JSON array of timed bilingual subtitle cues now:');
+  userParts.push('Return the JSON array of tightly synced bilingual subtitle cues now:');
 
   const run = async (allowFastThinkingOff: boolean) => {
     let acc = '';
@@ -291,7 +320,7 @@ export async function transcribeAndTranslateWithGemini(
       audioBase64: { mimeType: 'audio/wav', data: wavBase64 },
       stream: true,
       signal: opts.signal,
-      temperature: 0.2,
+      temperature: 0.15,
       useCache: allowFastThinkingOff,
       fast: true,
       onActivity: () => {
@@ -304,7 +333,7 @@ export async function transcribeAndTranslateWithGemini(
         sawText = true;
         acc += chunk;
         if (chunk.includes('}')) {
-          const partial = parseGeminiSubtitleJson(acc);
+          const partial = parseGeminiSubtitleJson(acc, opts.durationSec);
           if (partial.length > lastCount) {
             lastCount = partial.length;
             const lastEnd = partial[partial.length - 1]?.endMs || 0;
@@ -322,7 +351,6 @@ export async function transcribeAndTranslateWithGemini(
 
   let raw: string;
   try {
-    // Enable thinkingBudget=0 on gemini-2.5-flash for 3-5x faster response; auto-fallback if relay rejects it
     raw = await run(true);
   } catch (err) {
     const status = (err as { status?: number })?.status;
@@ -330,7 +358,7 @@ export async function transcribeAndTranslateWithGemini(
     raw = await run(false);
   }
 
-  return parseGeminiSubtitleJson(raw);
+  return parseGeminiSubtitleJson(raw, opts.durationSec);
 }
 
 /**

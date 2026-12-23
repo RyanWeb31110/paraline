@@ -113,7 +113,7 @@ git clone https://github.com/RyanWeb31110/paraline.git
 cd paraline
 pnpm install
 pnpm run build     # Output unpacked extension to dist/
-pnpm run zip       # Package release/paraline-v0.6.0.zip
+pnpm run zip       # Package release/paraline-v0.6.1.zip
 pnpm test:extension # Playwright Chromium or CHROMIUM_PATH pointing to Chrome for Testing
 pnpm run test      # Run unit tests
 ```

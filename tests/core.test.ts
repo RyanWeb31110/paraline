@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { encodeWavPcm16 } from '@/content/x/audioExtract';
+import { encodeWavPcm16, splitAudioAtSilence } from '@/content/x/audioExtract';
 import { hasOrderChanged, isRemoveButtonLabel, reorderItems, sortIndicesByVisualOrder } from '@/content/x/MediaReorder';
 import { isNoiseCardLine, isTranslatableTweet } from '@/content/x/TweetTranslator';
 import {
@@ -678,12 +678,28 @@ describe('Paraline streaming LLM calls', () => {
     expect(vttCues[1]).toEqual({ startMs: 6000, endMs: 9250, text: 'Second line' });
 
     const gemRaw =
-      '<think>analyzing audio...</think>\n```json\n[{"s":0.5,"e":3.2,"orig":"Welcome back","trans":"欢迎回来"},{"s":3.5,"e":6.0,"orig":"Let us build","trans":"让我们开始构建"}]\n```';
-    const gemCues = parseGeminiSubtitleJson(gemRaw);
+      '<think>analyzing audio...</think>\n```json\n[{"s":"00:00.5","e":"00:03.2","orig":"Welcome back","trans":"欢迎回来"},{"s":"00:03.5","e":"00:06.0","orig":"Let us build","trans":"让我们开始构建"}]\n```';
+    const gemCues = parseGeminiSubtitleJson(gemRaw, 30);
     expect(gemCues).toEqual([
       { startMs: 500, endMs: 3200, orig: 'Welcome back', trans: '欢迎回来' },
       { startMs: 3500, endMs: 6000, orig: 'Let us build', trans: '让我们开始构建' },
     ]);
+
+    // Silence-aware chunk splitter: short audio stays 1 chunk; 70s audio with silence at 26s splits near 26s
+    const sr = 1000; // 1 kHz synthetic signal for fast test
+    const shortBuf = new Float32Array(25 * sr).fill(0.4);
+    expect(splitAudioAtSilence(shortBuf, sr)).toHaveLength(1);
+
+    const longBuf = new Float32Array(70 * sr).fill(0.4);
+    // Insert a 1-second silence valley at 26.0s..27.0s and 54.0s..55.0s
+    longBuf.fill(0, 26 * sr, 27 * sr);
+    longBuf.fill(0, 54 * sr, 55 * sr);
+    const chunks = splitAudioAtSilence(longBuf, sr);
+    expect(chunks.length).toBeGreaterThanOrEqual(2);
+    expect(chunks[0].startSec).toBe(0);
+    expect(chunks[0].endSec).toBeGreaterThanOrEqual(25.8);
+    expect(chunks[0].endSec).toBeLessThanOrEqual(27.2);
+    expect(chunks[chunks.length - 1].endSec).toBe(70);
 
     // Truncated JSON array salvage
     const truncated = '[{"s":1,"e":3,"orig":"First","trans":"第一句"},{"s":4,"e":6,"orig":"Second","trans":"第二句"},{"s":7';

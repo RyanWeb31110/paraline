@@ -1,16 +1,32 @@
 // Pure-frontend browser audio extractor for X videos:
-// Supports BOTH direct MP4 and HLS (.m3u8 fMP4/AAC audio tracks):
-// Fetches lightweight media -> decodes with Web Audio API -> downsamples to 16 kHz (or 12 kHz)
-// mono 16-bit PCM WAV -> base64 string ready for Gemini Multimodal or Whisper API.
+// Supports ALL X video delivery formats with zero external dependencies:
+// 1. Direct progressive MP4
+// 2. HLS MPEG-TS (.m3u8 -> .ts segments) via built-in 188-byte TS -> ADTS AAC demuxer
+// 3. HLS fMP4 (.m3u8 -> init.mp4 + .m4s segments, with BYTERANGE & per-segment decode fallback)
+// Decodes with Web Audio API -> downsamples to 16 kHz mono 16-bit PCM WAV ->
+// splits long audio (>32s) at natural silence valleys (~28s windows) to eliminate ASR timestamp drift.
 
 const MAX_FETCH_BYTES = 48 * 1024 * 1024; // 48 MB safety cap
-const MAX_DURATION_SEC = 600; // 10 minutes max to stay within API payload limits
+const MAX_DURATION_SEC = 600; // 10 minutes max
+const SINGLE_CHUNK_MAX_SEC = 32; // <= 32s stays a single chunk
+const TARGET_CHUNK_SEC = 28; // ideal window for both Gemini & Whisper (30s native window)
+const MIN_CHUNK_SEC = 18;
+const MAX_CHUNK_SEC = 34;
+
+export interface ExtractedAudioChunk {
+  index: number;
+  startSec: number;
+  endSec: number;
+  base64: string;
+  bytes: number;
+}
 
 export interface ExtractedAudioWav {
   base64: string;
   durationSec: number;
   sampleRate: number;
   bytes: number;
+  chunks: ExtractedAudioChunk[];
 }
 
 export function encodeWavPcm16(samples: Float32Array, sampleRate: number): Uint8Array {
@@ -57,7 +73,182 @@ export function uint8ToBase64(bytes: Uint8Array): string {
   return btoa(parts.join(''));
 }
 
-function concatUint8Arrays(parts: Uint8Array[]): ArrayBuffer {
+/**
+ * Pure-JS MPEG-TS (188-byte packet) demuxer extracting raw ADTS AAC / MPEG audio PES payloads
+ * so Web Audio API (`AudioContext.decodeAudioData`) can decode `.ts` HLS streams natively.
+ */
+export function extractAdtsFromMpegTs(data: Uint8Array): Uint8Array | null {
+  if (data.length < 376) return null;
+
+  // Locate TS sync byte 0x47 verified at +188
+  let start = -1;
+  for (let i = 0; i <= Math.min(data.length - 376, 188); i++) {
+    if (data[i] === 0x47 && data[i + 188] === 0x47) {
+      start = i;
+      break;
+    }
+  }
+  if (start < 0) return null;
+
+  const audioPids = new Set<number>();
+  const pidActive = new Map<number, boolean>();
+  const chunks: Uint8Array[] = [];
+  let totalLen = 0;
+
+  for (let off = start; off + 188 <= data.length; off += 188) {
+    if (data[off] !== 0x47) continue;
+    const pusi = (data[off + 1] & 0x40) !== 0;
+    const pid = ((data[off + 1] & 0x1f) << 8) | data[off + 2];
+    const afc = (data[off + 3] >> 4) & 0x03;
+    // afc 1 = payload only, afc 3 = adaptation field + payload
+    if (afc !== 1 && afc !== 3) continue;
+
+    let pStart = off + 4;
+    if (afc === 3) {
+      const afLen = data[pStart];
+      pStart += 1 + afLen;
+    }
+    const pEnd = off + 188;
+    if (pStart >= pEnd) continue;
+
+    if (pusi) {
+      // Check PES start code prefix 0x00 0x00 0x01 + audio stream_id (0xC0..0xDF)
+      if (
+        pStart + 9 <= pEnd &&
+        data[pStart] === 0x00 &&
+        data[pStart + 1] === 0x00 &&
+        data[pStart + 2] === 0x01
+      ) {
+        const streamId = data[pStart + 3];
+        if (streamId >= 0xc0 && streamId <= 0xdf) {
+          audioPids.add(pid);
+          pidActive.set(pid, true);
+          const pesHeaderLen = data[pStart + 8];
+          const esStart = pStart + 9 + pesHeaderLen;
+          if (esStart < pEnd) {
+            const slice = data.subarray(esStart, pEnd);
+            chunks.push(slice);
+            totalLen += slice.byteLength;
+          }
+        } else {
+          pidActive.set(pid, false);
+        }
+      } else {
+        pidActive.set(pid, false);
+      }
+    } else if (audioPids.has(pid) && pidActive.get(pid)) {
+      const slice = data.subarray(pStart, pEnd);
+      chunks.push(slice);
+      totalLen += slice.byteLength;
+    }
+  }
+
+  if (totalLen === 0) return null;
+  const out = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const c of chunks) {
+    out.set(c, pos);
+    pos += c.byteLength;
+  }
+
+  // Trim any leading partial bytes before the first ADTS syncword (0xFFFx)
+  for (let i = 0; i < Math.min(out.length - 2, 2048); i++) {
+    if (out[i] === 0xff && (out[i + 1] & 0xf6) === 0xf0) {
+      return i > 0 ? out.subarray(i) : out;
+    }
+  }
+  return out;
+}
+
+function isMpegTsBuffer(data: Uint8Array): boolean {
+  if (data.length < 376) return false;
+  for (let i = 0; i <= Math.min(data.length - 376, 188); i++) {
+    if (data[i] === 0x47 && data[i + 188] === 0x47) return true;
+  }
+  return false;
+}
+
+/**
+ * Splits a mono PCM buffer into ~28s chunks at natural low-energy silence valleys
+ * so speech is never cut mid-word and chunk start timestamps are exact to the sample.
+ */
+export function splitAudioAtSilence(
+  mono: Float32Array,
+  sampleRate: number,
+  opts: { singleMaxSec?: number; targetSec?: number; minSec?: number; maxSec?: number } = {},
+): Array<{ startSample: number; endSample: number; startSec: number; endSec: number }> {
+  const totalSamples = mono.length;
+  const totalSec = totalSamples / sampleRate;
+  const singleMax = opts.singleMaxSec ?? SINGLE_CHUNK_MAX_SEC;
+  const targetSec = opts.targetSec ?? TARGET_CHUNK_SEC;
+  const minSec = opts.minSec ?? MIN_CHUNK_SEC;
+  const maxSec = opts.maxSec ?? MAX_CHUNK_SEC;
+
+  if (totalSec <= singleMax) {
+    return [{ startSample: 0, endSample: totalSamples, startSec: 0, endSec: totalSec }];
+  }
+
+  const frameLen = Math.max(1, Math.round(sampleRate * 0.1));
+  const frameCount = Math.ceil(totalSamples / frameLen);
+  const rms = new Float32Array(frameCount);
+  for (let f = 0; f < frameCount; f++) {
+    const s = f * frameLen;
+    const e = Math.min(totalSamples, s + frameLen);
+    let sum = 0;
+    for (let i = s; i < e; i++) {
+      const v = mono[i];
+      sum += v * v;
+    }
+    rms[f] = Math.sqrt(sum / Math.max(1, e - s));
+  }
+
+  const ranges: Array<{ startSample: number; endSample: number; startSec: number; endSec: number }> = [];
+  let cursorSample = 0;
+
+  while (cursorSample < totalSamples) {
+    const remainingSec = (totalSamples - cursorSample) / sampleRate;
+    if (remainingSec <= singleMax) {
+      ranges.push({
+        startSample: cursorSample,
+        endSample: totalSamples,
+        startSec: cursorSample / sampleRate,
+        endSec: totalSamples / sampleRate,
+      });
+      break;
+    }
+
+    const searchStartSec = Math.max(cursorSample / sampleRate + minSec, cursorSample / sampleRate + targetSec - 6);
+    const searchEndSec = Math.min(totalSec - 6, cursorSample / sampleRate + maxSec);
+    const fStart = Math.min(frameCount - 1, Math.max(0, Math.floor(searchStartSec * 10)));
+    const fEnd = Math.min(frameCount - 1, Math.max(fStart, Math.floor(searchEndSec * 10)));
+
+    let bestFrame = Math.min(frameCount - 1, Math.round((cursorSample / sampleRate + targetSec) * 10));
+    let bestEnergy = Number.POSITIVE_INFINITY;
+    for (let f = fStart; f <= fEnd; f++) {
+      const e3 = (rms[Math.max(0, f - 1)] + rms[f] + rms[Math.min(frameCount - 1, f + 1)]) / 3;
+      if (e3 < bestEnergy) {
+        bestEnergy = e3;
+        bestFrame = f;
+      }
+    }
+
+    const cutSample = Math.min(
+      totalSamples,
+      Math.max(cursorSample + Math.round(minSec * sampleRate), bestFrame * frameLen),
+    );
+    ranges.push({
+      startSample: cursorSample,
+      endSample: cutSample,
+      startSec: cursorSample / sampleRate,
+      endSec: cutSample / sampleRate,
+    });
+    cursorSample = cutSample;
+  }
+
+  return ranges;
+}
+
+function concatUint8Arrays(parts: Uint8Array[]): Uint8Array {
   const total = parts.reduce((acc, p) => acc + p.byteLength, 0);
   const merged = new Uint8Array(total);
   let pos = 0;
@@ -65,14 +256,18 @@ function concatUint8Arrays(parts: Uint8Array[]): ArrayBuffer {
     merged.set(p, pos);
     pos += p.byteLength;
   }
-  return merged.buffer;
+  return merged;
+}
+
+function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
 async function fetchMp4Buffer(
   url: string,
   onProgress?: (pct: number | undefined) => void,
   signal?: AbortSignal,
-): Promise<ArrayBuffer> {
+): Promise<Uint8Array> {
   const resp = await fetch(url, { mode: 'cors', credentials: 'omit', signal });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
 
@@ -82,7 +277,7 @@ async function fetchMp4Buffer(
   }
 
   if (!resp.body) {
-    return await resp.arrayBuffer();
+    return new Uint8Array(await resp.arrayBuffer());
   }
 
   const reader = resp.body.getReader();
@@ -117,15 +312,30 @@ function resolveHlsUri(baseUrl: string, ref: string): string {
   }
 }
 
-/**
- * Fetches an HLS (.m3u8) playlist (preferring dedicated TYPE=AUDIO fMP4 track, else lowest-bandwidth variant)
- * and concatenates init + media segments into a single decodable ArrayBuffer.
- */
-async function fetchHlsBuffer(
+interface HlsFetchResult {
+  initSegment: Uint8Array | null;
+  segments: Uint8Array[];
+}
+
+interface HlsSegSpec {
+  url: string;
+  range?: { start: number; end: number };
+}
+
+function parseByteRangeAttr(spec: string, prevEnd: number): { start: number; end: number } | undefined {
+  const m = spec.match(/^(\d+)(?:@(\d+))?$/);
+  if (!m) return undefined;
+  const len = Number(m[1]);
+  const start = m[2] != null ? Number(m[2]) : prevEnd;
+  if (!Number.isFinite(len) || len <= 0 || !Number.isFinite(start) || start < 0) return undefined;
+  return { start, end: start + len - 1 };
+}
+
+async function fetchHlsSegments(
   playlistUrl: string,
   onProgress?: (pct: number | undefined) => void,
   signal?: AbortSignal,
-): Promise<ArrayBuffer> {
+): Promise<HlsFetchResult> {
   const fetchText = async (u: string) => {
     const r = await fetch(u, { mode: 'cors', credentials: 'omit', signal });
     if (!r.ok) throw new Error(`HLS HTTP ${r.status}`);
@@ -135,12 +345,11 @@ async function fetchHlsBuffer(
   let curUrl = playlistUrl;
   let text = await fetchText(curUrl);
 
-  // If this is a master playlist, pick audio-only track first (super lightweight!), else lowest-bandwidth variant
   if (text.includes('#EXT-X-STREAM-INF') || text.includes('#EXT-X-MEDIA:')) {
     const lines = text.split(/\r?\n/).map((l) => l.trim());
     let picked = '';
 
-    // 1. Prefer dedicated TYPE=AUDIO playlist
+    // 1. Prefer dedicated TYPE=AUDIO playlist (smallest & guaranteed audio)
     for (const line of lines) {
       if (line.startsWith('#EXT-X-MEDIA:') && /TYPE=AUDIO/i.test(line)) {
         const m = line.match(/URI="([^"]+)"/);
@@ -151,7 +360,7 @@ async function fetchHlsBuffer(
       }
     }
 
-    // 2. Fallback: lowest-bandwidth #EXT-X-STREAM-INF variant
+    // 2. Fallback: lowest-bandwidth stream variant
     if (!picked) {
       const variants: Array<{ bw: number; uri: string }> = [];
       for (let i = 0; i < lines.length; i++) {
@@ -175,59 +384,114 @@ async function fetchHlsBuffer(
     text = await fetchText(curUrl);
   }
 
-  // Parse media playlist segments (with optional #EXT-X-MAP init segment for fMP4/.m4s)
   const lines = text.split(/\r?\n/).map((l) => l.trim());
-  let initUrl = '';
-  const segUrls: string[] = [];
+  let initSpec: HlsSegSpec | null = null;
+  const segSpecs: HlsSegSpec[] = [];
   let accumSec = 0;
   let nextDur = 0;
+  let nextRange: { start: number; end: number } | undefined;
+  let lastByteEnd = 0;
 
   for (const line of lines) {
     if (!line) continue;
     if (line.startsWith('#EXT-X-MAP:')) {
-      const m = line.match(/URI="([^"]+)"/);
-      if (m?.[1]) initUrl = resolveHlsUri(curUrl, m[1]);
+      const uriMatch = line.match(/URI="([^"]+)"/);
+      const brMatch = line.match(/BYTERANGE="([^"]+)"/);
+      if (uriMatch?.[1]) {
+        const range = brMatch?.[1] ? parseByteRangeAttr(brMatch[1], 0) : undefined;
+        initSpec = { url: resolveHlsUri(curUrl, uriMatch[1]), range };
+      }
+    } else if (line.startsWith('#EXT-X-BYTERANGE:')) {
+      const br = parseByteRangeAttr(line.slice('#EXT-X-BYTERANGE:'.length).trim(), lastByteEnd);
+      if (br) {
+        nextRange = br;
+        lastByteEnd = br.end + 1;
+      }
     } else if (line.startsWith('#EXTINF:')) {
       const m = line.match(/#EXTINF:([\d.]+)/);
       nextDur = m ? parseFloat(m[1]) || 0 : 0;
     } else if (!line.startsWith('#')) {
-      segUrls.push(resolveHlsUri(curUrl, line));
+      segSpecs.push({ url: resolveHlsUri(curUrl, line), range: nextRange });
+      nextRange = undefined;
       accumSec += nextDur || 3;
       nextDur = 0;
       if (accumSec >= MAX_DURATION_SEC) break;
     }
   }
 
-  if (segUrls.length === 0) throw new Error('HLS 播放列表中没有音轨分片');
+  if (segSpecs.length === 0) throw new Error('HLS 播放列表中没有音轨分片');
 
-  const allUrls = initUrl ? [initUrl, ...segUrls] : segUrls;
-  const buffers: Uint8Array[] = [];
+  const fetchOne = async (spec: HlsSegSpec): Promise<Uint8Array> => {
+    const headers: Record<string, string> = {};
+    if (spec.range) headers.Range = `bytes=${spec.range.start}-${spec.range.end}`;
+    const r = await fetch(spec.url, { mode: 'cors', credentials: 'omit', headers, signal });
+    if (!r.ok && r.status !== 206) throw new Error(`HLS segment HTTP ${r.status}`);
+    return new Uint8Array(await r.arrayBuffer());
+  };
+
+  let initSegment: Uint8Array | null = null;
+  const segments: Uint8Array[] = [];
   let totalBytes = 0;
   let completed = 0;
+  const totalCount = segSpecs.length + (initSpec ? 1 : 0);
 
-  // Fetch in small batches of 4 to stay fast and gentle on memory
+  if (initSpec) {
+    initSegment = await fetchOne(initSpec);
+    totalBytes += initSegment.byteLength;
+    completed++;
+    onProgress?.(Math.min(99, Math.round((completed / totalCount) * 100)));
+  }
+
   const CONCURRENCY = 4;
-  for (let i = 0; i < allUrls.length; i += CONCURRENCY) {
-    const slice = allUrls.slice(i, i + CONCURRENCY);
-    const fetched = await Promise.all(
-      slice.map(async (u) => {
-        const r = await fetch(u, { mode: 'cors', credentials: 'omit', signal });
-        if (!r.ok) throw new Error(`HLS segment HTTP ${r.status}`);
-        return new Uint8Array(await r.arrayBuffer());
-      }),
-    );
+  for (let i = 0; i < segSpecs.length; i += CONCURRENCY) {
+    const slice = segSpecs.slice(i, i + CONCURRENCY);
+    const fetched = await Promise.all(slice.map(fetchOne));
     for (const chunk of fetched) {
       totalBytes += chunk.byteLength;
       if (totalBytes > MAX_FETCH_BYTES) {
         throw new Error('视频音轨体积超过 48 MB，暂不支持整段听译');
       }
-      buffers.push(chunk);
+      segments.push(chunk);
       completed++;
-      onProgress?.(Math.min(99, Math.round((completed / allUrls.length) * 100)));
+      onProgress?.(Math.min(99, Math.round((completed / totalCount) * 100)));
     }
   }
 
-  return concatUint8Arrays(buffers);
+  return { initSegment, segments };
+}
+
+async function resampleToMono16k(decoded: AudioBuffer, maxSec: number): Promise<Float32Array> {
+  const targetRate = 16000;
+  const durationSec = Math.min(decoded.duration, maxSec);
+  const targetFrames = Math.max(1, Math.ceil(durationSec * targetRate));
+  const offline = new OfflineAudioContext(1, targetFrames, targetRate);
+  const src = offline.createBufferSource();
+  src.buffer = decoded;
+  src.connect(offline.destination);
+  src.start(0, 0, durationSec);
+  const rendered = await offline.startRendering();
+  return rendered.getChannelData(0);
+}
+
+async function decodeMono16kFromBytes(
+  ctx: AudioContext,
+  bytes: Uint8Array,
+  maxSec: number,
+): Promise<Float32Array> {
+  // If this is an MPEG-TS container (.ts), demux raw ADTS AAC first!
+  let decodeTarget = bytes;
+  if (isMpegTsBuffer(bytes)) {
+    const adts = extractAdtsFromMpegTs(bytes);
+    if (!adts || adts.byteLength === 0) {
+      throw new Error('TS 流中未找到 AAC 音轨');
+    }
+    decodeTarget = adts;
+  }
+  const decoded = await ctx.decodeAudioData(toArrayBuffer(decodeTarget));
+  if (!decoded || decoded.duration <= 0.05 || decoded.numberOfChannels === 0) {
+    throw new Error('NO_AUDIO');
+  }
+  return await resampleToMono16k(decoded, maxSec);
 }
 
 export async function extractAudioWavFromMp4Url(
@@ -239,41 +503,87 @@ export async function extractAudioWavFromMp4Url(
 ): Promise<ExtractedAudioWav> {
   opts.onStage?.('fetch', 0);
   const isHls = /\.m3u8(?:\?|#|$)/i.test(url);
-  const rawBuffer = isHls
-    ? await fetchHlsBuffer(url, (pct) => opts.onStage?.('fetch', pct), opts.signal)
-    : await fetchMp4Buffer(url, (pct) => opts.onStage?.('fetch', pct), opts.signal);
-  if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
-  opts.onStage?.('decode');
-  const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   if (!AudioCtx) throw new Error('当前浏览器不支持 Web Audio API');
 
-  const ctx = new AudioCtx();
-  let decoded: AudioBuffer;
-  try {
-    decoded = await ctx.decodeAudioData(rawBuffer.slice(0));
-  } catch {
-    throw new Error('NO_AUDIO');
-  } finally {
-    ctx.close().catch(() => {});
+  let mono: Float32Array;
+  const targetRate = 16000;
+
+  if (isHls) {
+    const { initSegment, segments } = await fetchHlsSegments(
+      url,
+      (pct) => opts.onStage?.('fetch', pct),
+      opts.signal,
+    );
+    if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    opts.onStage?.('decode');
+
+    const ctx = new AudioCtx();
+    try {
+      const combined = concatUint8Arrays(initSegment ? [initSegment, ...segments] : segments);
+      try {
+        mono = await decodeMono16kFromBytes(ctx, combined, MAX_DURATION_SEC);
+      } catch (wholeErr) {
+        // Fallback for fMP4 / multi-segment HLS where Chrome rejects multi-moof concatenation:
+        // decode each segment paired with `initSegment` individually and stitch PCM seamlessly!
+        if (!initSegment && !isMpegTsBuffer(segments[0])) {
+          console.warn('[Paraline XVideo] HLS decode failed for', url, wholeErr);
+          throw new Error('音轨解码失败，请刷新页面或换条推文重试');
+        }
+        const pcmParts: Float32Array[] = [];
+        let totalSamples = 0;
+        const maxSamples = MAX_DURATION_SEC * targetRate;
+        for (const seg of segments) {
+          if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+          const segBuf = initSegment ? concatUint8Arrays([initSegment, seg]) : seg;
+          try {
+            const pcm = await decodeMono16kFromBytes(ctx, segBuf, MAX_DURATION_SEC);
+            pcmParts.push(pcm);
+            totalSamples += pcm.length;
+            if (totalSamples >= maxSamples) break;
+          } catch {
+            // Skip isolated corrupt/empty trailing segment
+          }
+        }
+        if (totalSamples < targetRate * 0.1) {
+          console.warn('[Paraline XVideo] HLS per-segment decode failed for', url, wholeErr);
+          throw new Error('音轨解码失败，请刷新页面或换条推文重试');
+        }
+        const finalLen = Math.min(totalSamples, maxSamples);
+        mono = new Float32Array(finalLen);
+        let pos = 0;
+        for (const part of pcmParts) {
+          const take = Math.min(part.length, finalLen - pos);
+          if (take <= 0) break;
+          mono.set(part.subarray(0, take), pos);
+          pos += take;
+        }
+      }
+    } finally {
+      ctx.close().catch(() => {});
+    }
+  } else {
+    const rawBytes = await fetchMp4Buffer(url, (pct) => opts.onStage?.('fetch', pct), opts.signal);
+    if (opts.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
+    opts.onStage?.('decode');
+
+    const ctx = new AudioCtx();
+    try {
+      mono = await decodeMono16kFromBytes(ctx, rawBytes, MAX_DURATION_SEC);
+    } catch (e) {
+      if ((e as Error)?.message === 'NO_AUDIO') throw e;
+      console.warn('[Paraline XVideo] decodeAudioData failed for', url, e);
+      throw new Error('音轨解码失败，请刷新页面或换条推文重试');
+    } finally {
+      ctx.close().catch(() => {});
+    }
   }
 
-  if (!decoded || decoded.duration <= 0.1 || decoded.numberOfChannels === 0) {
-    throw new Error('NO_AUDIO');
-  }
-
-  const durationSec = Math.min(decoded.duration, MAX_DURATION_SEC);
-  // Use 16 kHz for <= 5 min videos (optimal Whisper/Gemini clarity) and 12 kHz for 5–10 min to keep payload lean
-  const targetRate = durationSec > 300 ? 12000 : 16000;
-  const targetFrames = Math.max(1, Math.ceil(durationSec * targetRate));
-
-  const offline = new OfflineAudioContext(1, targetFrames, targetRate);
-  const src = offline.createBufferSource();
-  src.buffer = decoded;
-  src.connect(offline.destination);
-  src.start(0, 0, durationSec);
-  const rendered = await offline.startRendering();
-  const mono = rendered.getChannelData(0);
+  const durationSec = mono.length / targetRate;
+  if (durationSec <= 0.1) throw new Error('NO_AUDIO');
 
   // Quick energy check to detect muted/silent GIF-like videos before wasting API tokens
   let sumSq = 0;
@@ -289,12 +599,25 @@ export async function extractAudioWavFromMp4Url(
     throw new Error('NO_AUDIO');
   }
 
-  const wavBytes = encodeWavPcm16(mono, targetRate);
-  const base64 = uint8ToBase64(wavBytes);
+  const ranges = splitAudioAtSilence(mono, targetRate);
+  const chunks: ExtractedAudioChunk[] = ranges.map((r, index) => {
+    const slice = mono.subarray(r.startSample, r.endSample);
+    const wavBytes = encodeWavPcm16(slice, targetRate);
+    return {
+      index,
+      startSec: r.startSec,
+      endSec: r.endSec,
+      base64: uint8ToBase64(wavBytes),
+      bytes: wavBytes.byteLength,
+    };
+  });
+
+  const totalBytes = chunks.reduce((acc, c) => acc + c.bytes, 0);
   return {
-    base64,
+    base64: chunks.length === 1 ? chunks[0].base64 : '',
     durationSec,
     sampleRate: targetRate,
-    bytes: wavBytes.byteLength,
+    bytes: totalBytes,
+    chunks,
   };
 }

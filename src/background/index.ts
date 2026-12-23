@@ -48,7 +48,7 @@ function formatErr(e: unknown): string {
 }
 
 function makeXVideoCacheKey(statusId: string, targetLang: TargetLang): string {
-  return `xvid_v1_${statusId}_${targetLang}`;
+  return `xvid_v2_${statusId}_${targetLang}`;
 }
 
 function resolveGeminiAsrProfile(settings: AppSettings): ModelProfile | null {
@@ -819,7 +819,14 @@ chrome.runtime.onConnect.addListener((port) => {
       const force = Boolean(msg.force);
       const targetLang = (isSupportedLang(msg.targetLang) ? msg.targetLang : settings.targetLang) as TargetLang;
 
-      if (!wavBase64) {
+      type AudioChunkInput = { index: number; startSec: number; endSec: number; base64: string };
+      const rawChunks: AudioChunkInput[] = Array.isArray(msg.chunks) && msg.chunks.length > 0
+        ? (msg.chunks as AudioChunkInput[]).filter((c) => c && typeof c.base64 === 'string' && c.base64.length > 0)
+        : wavBase64
+          ? [{ index: 0, startSec: 0, endSec: durationSec, base64: wavBase64 }]
+          : [];
+
+      if (rawChunks.length === 0) {
         post({ type: 'error', error: '未提取到有效音频数据' });
         return;
       }
@@ -873,58 +880,135 @@ chrome.runtime.onConnect.addListener((port) => {
       }
 
       try {
-        let cues: TimedSubtitleCue[] = [];
+        const totalChunks = rawChunks.length;
+        const chunkResults = new Map<number, TimedSubtitleCue[]>();
+        const shiftCues = (list: TimedSubtitleCue[], offsetSec: number): TimedSubtitleCue[] => {
+          const offMs = Math.round(offsetSec * 1000);
+          return list.map((c) => ({
+            startMs: c.startMs + offMs,
+            endMs: c.endMs + offMs,
+            orig: c.orig,
+            trans: c.trans,
+          }));
+        };
+        const mergeAllCues = (): TimedSubtitleCue[] => {
+          const merged: TimedSubtitleCue[] = [];
+          for (let i = 0; i < totalChunks; i++) {
+            const arr = chunkResults.get(i);
+            if (arr?.length) merged.push(...arr);
+          }
+          merged.sort((a, b) => a.startMs - b.startMs);
+          for (let i = 0; i < merged.length - 1; i++) {
+            if (merged[i].endMs > merged[i + 1].startMs) {
+              merged[i].endMs = Math.max(merged[i].startMs + 350, merged[i + 1].startMs - 40);
+            }
+          }
+          return merged;
+        };
+
         let engine = '';
+        let completedChunks = 0;
 
         if (useGemini && geminiProfile) {
           engine = geminiProfile.label;
-          post({ type: 'progress', pct: 34, stage: `上传音频至 ${geminiProfile.label}…` });
-          cues = await transcribeAndTranslateWithGemini(geminiProfile, wavBase64, {
-            targetLang,
-            context,
-            durationSec,
-            signal: ac.signal,
-            onProgress: (info) => {
-              if (info.phase === 'thinking') {
-                post({ type: 'progress', pct: 44, stage: 'AI 分析音频中…' });
-              } else if (info.phase === 'streaming') {
-                const ratio =
-                  durationSec > 0 && info.coveredSec
-                    ? Math.min(0.98, info.coveredSec / durationSec)
-                    : Math.min(0.95, (info.doneCount || 1) / Math.max(8, Math.ceil((durationSec || 30) / 3.5)));
-                const pct = Math.min(96, Math.max(48, Math.round(45 + ratio * 51)));
-                const covStr =
-                  durationSec > 0 && info.coveredSec
-                    ? ` (${Math.min(Math.round(durationSec), Math.round(info.coveredSec))}s/${Math.round(durationSec)}s)`
-                    : '';
-                post({
-                  type: 'progress',
-                  pct,
-                  stage: `AI 听译中 · 已出 ${info.doneCount || 0} 句${covStr}`,
-                  cues: info.cues,
-                });
-              }
-            },
-          });
-        } else {
-          post({ type: 'progress', pct: 38, stage: 'Whisper 语音转写中…' });
-          const wavBytes = base64ToUint8Array(wavBase64);
-          const rawCues = await transcribeWithWhisperApi(settings.video.asr, wavBytes, {
-            context,
-            durationSec,
-            signal: ac.signal,
-          });
-          if (rawCues.length > 0 && !ac.signal.aborted) {
+          const runGeminiChunk = async (chunk: AudioChunkInput) => {
+            if (ac.signal.aborted) return;
+            const chunkDur = Math.max(1, chunk.endSec - chunk.startSec);
+            const segLabel = totalChunks > 1 ? `第 ${chunk.index + 1}/${totalChunks} 段 · ` : '';
+            const cues = await transcribeAndTranslateWithGemini(geminiProfile, chunk.base64, {
+              targetLang,
+              context,
+              durationSec: chunkDur,
+              signal: ac.signal,
+              onProgress: (info) => {
+                if (info.phase === 'thinking' && totalChunks === 1) {
+                  post({ type: 'progress', pct: 44, stage: 'AI 分析音频中…' });
+                } else if (info.phase === 'streaming' && info.cues) {
+                  chunkResults.set(chunk.index, shiftCues(info.cues, chunk.startSec));
+                  const liveAll = mergeAllCues();
+                  const chunkFrac =
+                    chunkDur > 0 && info.coveredSec ? Math.min(0.95, info.coveredSec / chunkDur) : 0.5;
+                  const overall = (completedChunks + chunkFrac) / totalChunks;
+                  const pct = Math.min(96, Math.max(38, Math.round(35 + overall * 60)));
+                  post({
+                    type: 'progress',
+                    pct,
+                    stage: `${segLabel}AI 听译中 · 已出 ${liveAll.length} 句`,
+                    cues: liveAll,
+                  });
+                }
+              },
+            });
+            chunkResults.set(chunk.index, shiftCues(cues, chunk.startSec));
+            completedChunks++;
+            const liveAll = mergeAllCues();
+            const pct = Math.min(97, Math.round(35 + (completedChunks / totalChunks) * 62));
             post({
               type: 'progress',
-              pct: 60,
-              stage: `已转写 ${rawCues.length} 句，AI 翻译中…`,
-              cues: rawCues.map((c) => ({ startMs: c.startMs, endMs: c.endMs, orig: c.text, trans: '' })),
+              pct,
+              stage:
+                totalChunks > 1
+                  ? `已完成 ${completedChunks}/${totalChunks} 段 · 共 ${liveAll.length} 句`
+                  : `AI 听译中 · 已出 ${liveAll.length} 句`,
+              cues: liveAll,
             });
-            const translated = await translateSubtitleCues(settings, rawCues, targetLang, {
+          };
+
+          post({
+            type: 'progress',
+            pct: 34,
+            stage: totalChunks > 1 ? `分段精准对齐中 (共 ${totalChunks} 段)…` : `上传音频至 ${geminiProfile.label}…`,
+          });
+
+          // Run chunk 0 first so the opening 28s of subtitles appear ASAP, then remaining chunks 2 at a time
+          await runGeminiChunk(rawChunks[0]);
+          const rest = rawChunks.slice(1);
+          for (let i = 0; i < rest.length; i += 2) {
+            if (ac.signal.aborted) break;
+            await Promise.all(rest.slice(i, i + 2).map((ch) => runGeminiChunk(ch)));
+          }
+        } else {
+          post({
+            type: 'progress',
+            pct: 36,
+            stage: totalChunks > 1 ? `Whisper 分段转写中 (0/${totalChunks})…` : 'Whisper 语音转写中…',
+          });
+          const allRaw: Array<{ startMs: number; endMs: number; text: string }> = [];
+          for (let i = 0; i < rawChunks.length; i++) {
+            if (ac.signal.aborted) break;
+            const ch = rawChunks[i];
+            const wavBytes = base64ToUint8Array(ch.base64);
+            const segCues = await transcribeWithWhisperApi(settings.video.asr, wavBytes, {
+              context,
+              durationSec: Math.max(1, ch.endSec - ch.startSec),
+              signal: ac.signal,
+            });
+            const offMs = Math.round(ch.startSec * 1000);
+            for (const c of segCues) {
+              allRaw.push({ startMs: c.startMs + offMs, endMs: c.endMs + offMs, text: c.text });
+            }
+            const pct = Math.round(36 + ((i + 1) / totalChunks) * 24);
+            post({
+              type: 'progress',
+              pct,
+              stage:
+                totalChunks > 1
+                  ? `Whisper 转写 (${i + 1}/${totalChunks}) · ${allRaw.length} 句`
+                  : `已转写 ${allRaw.length} 句，准备翻译…`,
+            });
+          }
+
+          if (allRaw.length > 0 && !ac.signal.aborted) {
+            post({
+              type: 'progress',
+              pct: 62,
+              stage: `已转写 ${allRaw.length} 句，AI 翻译中…`,
+              cues: allRaw.map((c) => ({ startMs: c.startMs, endMs: c.endMs, orig: c.text, trans: '' })),
+            });
+            const translated = await translateSubtitleCues(settings, allRaw, targetLang, {
               signal: ac.signal,
               onProgress: (done, total, partialCues) => {
-                const pct = Math.min(97, Math.round(60 + (done / Math.max(1, total)) * 37));
+                const pct = Math.min(97, Math.round(62 + (done / Math.max(1, total)) * 35));
                 post({
                   type: 'progress',
                   pct,
@@ -933,11 +1017,12 @@ chrome.runtime.onConnect.addListener((port) => {
                 });
               },
             });
-            cues = translated.cues;
+            chunkResults.set(0, translated.cues);
             engine = `Whisper + ${translated.translatorLabel}`;
           }
         }
 
+        const cues = mergeAllCues();
         if (ac.signal.aborted) return;
         if (cues.length === 0) {
           post({ type: 'error', noSpeech: true, error: '未检测到有效人声对话' });

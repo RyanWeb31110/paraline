@@ -23,13 +23,16 @@ interface VideoOverlayProps {
   progressPct: number;
   progressStage: string;
   elapsedSec: number;
+  offsetMs: number;
   error: string;
   needSetup: boolean;
   origText: string;
   transText: string;
   compact: boolean;
-  onStartAi: () => void;
+  onStartAi: (force?: boolean) => void;
   onCancelAi: () => void;
+  onNudgeOffset: (deltaMs: number) => void;
+  onResetOffset: () => void;
   onToggleEnabled: () => void;
   onToggleBilingual: () => void;
   onOpenSettings: () => void;
@@ -54,6 +57,7 @@ function XVideoSubtitleView({
   progressPct,
   progressStage,
   elapsedSec,
+  offsetMs,
   error,
   needSetup,
   origText,
@@ -61,6 +65,8 @@ function XVideoSubtitleView({
   compact,
   onStartAi,
   onCancelAi,
+  onNudgeOffset,
+  onResetOffset,
   onToggleEnabled,
   onToggleBilingual,
   onOpenSettings,
@@ -150,16 +156,66 @@ function XVideoSubtitleView({
             </button>
 
             {enabled && (
-              <button
-                type="button"
-                class="plxv-chip"
-                onClick={(e) => {
-                  stopEvt(e);
-                  onToggleBilingual();
-                }}
-              >
-                {bilingual ? t('videoModeBilingual') : t('videoModeTransOnly')}
-              </button>
+              <>
+                <button
+                  type="button"
+                  class="plxv-chip"
+                  onClick={(e) => {
+                    stopEvt(e);
+                    onToggleBilingual();
+                  }}
+                >
+                  {bilingual ? t('videoModeBilingual') : t('videoModeTransOnly')}
+                </button>
+                <span class="plxv-sync-grp" title="微调字幕时间偏移（点击数值归零）">
+                  <button
+                    type="button"
+                    class="plxv-mini-btn"
+                    title="字幕提前 0.5 秒"
+                    onClick={(e) => {
+                      stopEvt(e);
+                      onNudgeOffset(-500);
+                    }}
+                  >
+                    −
+                  </button>
+                  <button
+                    type="button"
+                    class="plxv-mini-val"
+                    title="点击重置时间偏移为 0s"
+                    onClick={(e) => {
+                      stopEvt(e);
+                      onResetOffset();
+                    }}
+                  >
+                    {offsetMs === 0 ? '0s' : `${offsetMs > 0 ? '+' : ''}${(offsetMs / 1000).toFixed(1)}s`}
+                  </button>
+                  <button
+                    type="button"
+                    class="plxv-mini-btn"
+                    title="字幕延后 0.5 秒"
+                    onClick={(e) => {
+                      stopEvt(e);
+                      onNudgeOffset(500);
+                    }}
+                  >
+                    +
+                  </button>
+                </span>
+                {source === 'ai' && (
+                  <button
+                    type="button"
+                    class="plxv-chip plxv-icon-btn"
+                    title={t('xTweetRetranslate')}
+                    onClick={(e) => {
+                      stopEvt(e);
+                      onStartAi(true);
+                    }}
+                  >
+                    ↻
+                  </button>
+                )}
+              </>
             )}
           </>
         )}
@@ -282,6 +338,35 @@ const X_VIDEO_SUB_CSS = `
     background: rgba(79, 70, 229, 0.88);
     border-color: rgba(165, 180, 252, 0.72);
     color: #ffffff;
+  }
+  .plxv-sync-grp {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(15, 23, 42, 0.74);
+    border-radius: 999px;
+    padding: 1px 3px;
+    backdrop-filter: blur(8px);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+  }
+  .plxv-mini-btn,
+  .plxv-mini-val {
+    border: none;
+    background: transparent;
+    color: #e2e8f0;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.2;
+    padding: 3px 5px;
+    cursor: pointer;
+    font-variant-numeric: tabular-nums;
+  }
+  .plxv-mini-btn:hover,
+  .plxv-mini-val:hover {
+    color: #a5b4fc;
+  }
+  .plxv-icon-btn {
+    padding: 4px 8px;
   }
   .plxv-prog-card {
     display: flex;
@@ -459,6 +544,7 @@ interface VideoSlot {
   progressStage: string;
   startedAtMs: number;
   elapsedSec: number;
+  offsetMs: number;
   tickTimer: number | null;
   asrPort: chrome.runtime.Port | null;
   error: string;
@@ -552,14 +638,39 @@ function collectAllStatusIdsInArticle(article: HTMLElement): string[] {
   return out;
 }
 
-function pickVideoMediaFromRecord(rec: ReturnType<typeof xTweetStore.get>): string {
-  if (!rec?.media?.length) return '';
-  const vid = rec.media.find((m) => m.type === 'video' && (m.audioUrl || m.bestUrl || m.hlsUrl));
-  if (vid) return vid.audioUrl || vid.bestUrl || vid.hlsUrl || '';
-  return '';
+function isVideoOnlyHlsUrl(url: string): boolean {
+  return /\/(?:avc1|vp9|hev1|hvc1|av01)\//i.test(url) || /\/pl\/\d{2,4}x\d{2,4}\//i.test(url);
 }
 
-function resolveVideoMediaAndStatus(video: HTMLVideoElement): { statusId: string; mediaUrl: string } {
+function isAudioOnlyHlsUrl(url: string): boolean {
+  return /\/(?:mp4a|aac|audio)\//i.test(url);
+}
+
+function pickBestHlsUrl(urls: string[]): string {
+  const usable = urls.filter((u) => /\.m3u8(?:\?|#|$)/i.test(u) && !isVideoOnlyHlsUrl(u));
+  if (usable.length === 0) return '';
+  // 1. Prefer dedicated audio-only HLS playlist (tiny & 100% guaranteed audio track)
+  const audioOnly = usable.filter(isAudioOnlyHlsUrl);
+  if (audioOnly.length > 0) return audioOnly[audioOnly.length - 1];
+  // 2. Otherwise prefer master playlist (shortest URL)
+  return [...usable].sort((a, b) => a.length - b.length)[0];
+}
+function collectVideoCandidatesFromRecord(rec: ReturnType<typeof xTweetStore.get>): string[] {
+  if (!rec?.media?.length) return [];
+  const out: string[] = [];
+  const add = (u?: string) => {
+    if (u && !out.includes(u)) out.push(u);
+  };
+  for (const m of rec.media) {
+    if (m.type !== 'video') continue;
+    add(m.audioUrl);
+    add(m.bestUrl);
+    add(m.hlsUrl);
+  }
+  return out;
+}
+
+function resolveVideoMediaAndStatus(video: HTMLVideoElement): { statusId: string; mediaUrls: string[] } {
   const articles = collectAncestorArticles(video);
   const isInsideNestedQuote = articles.length > 1;
   const thumbUrls: string[] = [];
@@ -572,6 +683,11 @@ function resolveVideoMediaAndStatus(video: HTMLVideoElement): { statusId: string
   }
   const posterTokens = thumbUrls.flatMap(extractAssetTokens);
 
+  const mediaUrls: string[] = [];
+  const pushUrl = (u?: string) => {
+    if (u && !isVideoOnlyHlsUrl(u) && !mediaUrls.includes(u)) mediaUrls.push(u);
+  };
+
   // 1. Gather candidate status IDs (prioritizing inner quote article, then outer article's quotedTweetId & all status links, then page URL)
   const candidateIds: string[] = [];
   const pushId = (id?: string) => {
@@ -581,12 +697,10 @@ function resolveVideoMediaAndStatus(video: HTMLVideoElement): { statusId: string
   for (const art of articles) {
     for (const id of collectAllStatusIdsInArticle(art)) pushId(id);
   }
-  // Expand quotedTweetId for any collected status IDs
   for (const id of [...candidateIds]) {
     const rec = xTweetStore.get(id);
     if (rec?.quotedTweetId) {
       if (isInsideNestedQuote) {
-        // Put quoted tweet first when video lives inside a nested quote <article>
         const idx = candidateIds.indexOf(rec.quotedTweetId);
         if (idx > 0) candidateIds.splice(idx, 1);
         if (!candidateIds.includes(rec.quotedTweetId)) candidateIds.unshift(rec.quotedTweetId);
@@ -598,52 +712,52 @@ function resolveVideoMediaAndStatus(video: HTMLVideoElement): { statusId: string
   const pathMatch = location.pathname.match(/\/status\/(\d{6,})/);
   if (pathMatch) pushId(pathMatch[1]);
 
-  // If video is inside a nested quote article and candidateIds has [outer, inner], prefer the one whose record has video media
+  let resolvedStatusId = '';
+
+  // Strict poster-matched pass on candidateIds
   for (const id of candidateIds) {
     const rec = xTweetStore.get(id);
-    const url = pickVideoMediaFromRecord(rec);
-    if (url) {
-      // If we have poster tokens and multiple candidates have videos, ensure we pick the matching one
-      if (posterTokens.length > 0 && candidateIds.length > 1) {
-        const mediaText = (rec?.media || []).map((m) => `${m.url} ${m.bestUrl} ${m.hlsUrl || ''}`).join(' ');
-        if (posterTokens.some((tok) => mediaText.includes(tok))) {
-          return { statusId: id, mediaUrl: url };
-        }
-      } else {
-        return { statusId: id, mediaUrl: url };
+    const urls = collectVideoCandidatesFromRecord(rec);
+    if (urls.length === 0) continue;
+    if (posterTokens.length > 0 && candidateIds.length > 1) {
+      const mediaText = (rec?.media || []).map((m) => `${m.url} ${m.bestUrl} ${m.hlsUrl || ''}`).join(' ');
+      if (!posterTokens.some((tok) => mediaText.includes(tok))) continue;
+    }
+    if (!resolvedStatusId) resolvedStatusId = id;
+    for (const u of urls) pushUrl(u);
+  }
+
+  // Fallback pass on candidateIds without strict poster check
+  if (mediaUrls.length === 0) {
+    for (const id of candidateIds) {
+      const urls = collectVideoCandidatesFromRecord(xTweetStore.get(id));
+      if (urls.length > 0) {
+        if (!resolvedStatusId) resolvedStatusId = id;
+        for (const u of urls) pushUrl(u);
       }
     }
   }
 
-  // Fallback pass on candidateIds without strict poster token check
-  for (const id of candidateIds) {
-    const url = pickVideoMediaFromRecord(xTweetStore.get(id));
-    if (url) return { statusId: id, mediaUrl: url };
-  }
-
-  // 2. Match video.poster asset tokens against ALL tweets in xTweetStore (handles quote tweets whose ID wasn't in DOM links)
+  // 2. Match poster/thumbnail asset tokens against ALL tweets in xTweetStore
   if (posterTokens.length > 0) {
     for (const rec of xTweetStore.getAll()) {
-      const vid = rec.media?.find((m) => m.type === 'video' && (m.audioUrl || m.bestUrl || m.hlsUrl));
-      if (!vid) continue;
-      const hay = `${vid.url} ${vid.bestUrl} ${vid.audioUrl || ''} ${vid.hlsUrl || ''}`;
+      const urls = collectVideoCandidatesFromRecord(rec);
+      if (urls.length === 0) continue;
+      const hay = (rec.media || []).map((m) => `${m.url} ${m.bestUrl} ${m.audioUrl || ''} ${m.hlsUrl || ''}`).join(' ');
       if (posterTokens.some((tok) => hay.includes(tok))) {
-        return { statusId: rec.id, mediaUrl: vid.audioUrl || vid.bestUrl || vid.hlsUrl || '' };
+        if (!resolvedStatusId) resolvedStatusId = rec.id;
+        for (const u of urls) pushUrl(u);
       }
     }
   }
 
   // 3. Direct <video src> or <source src>
   const directSrc = video.currentSrc || video.src || '';
-  if (/^https?:\/\/.*\.(?:mp4|m3u8)(?:\?|#|$)/i.test(directSrc)) {
-    return { statusId: candidateIds[0] || '', mediaUrl: directSrc };
-  }
+  if (/^https?:\/\/.*\.(?:mp4|m3u8)(?:\?|#|$)/i.test(directSrc)) pushUrl(directSrc);
   const sourceEl = video.querySelector<HTMLSourceElement>('source[src*=".mp4"], source[src*=".m3u8"]');
-  if (sourceEl?.src) {
-    return { statusId: candidateIds[0] || '', mediaUrl: sourceEl.src };
-  }
+  if (sourceEl?.src) pushUrl(sourceEl.src);
 
-  // 4. Passively observed video.twimg.com URLs (main.ts + PerformanceResourceTiming), matched by poster/thumbnail asset ID
+  // 4. Passively observed video.twimg.com URLs (main.ts + PerformanceResourceTiming)
   const mediaPool: string[] = [];
   const seenMedia = new Set<string>();
   const addMediaUrl = (u: string) => {
@@ -670,29 +784,24 @@ function resolveVideoMediaAndStatus(video: HTMLVideoElement): { statusId: string
       if (/\.mp4(?:\?|#|$)/i.test(u)) matchedMp4s.push(u);
       else if (/\.m3u8(?:\?|#|$)/i.test(u)) matchedHls.push(u);
     }
-    if (matchedMp4s.length > 0) {
-      return { statusId: candidateIds[0] || '', mediaUrl: matchedMp4s[matchedMp4s.length - 1] };
-    }
-    if (matchedHls.length > 0) {
-      matchedHls.sort((a, b) => a.length - b.length);
-      return { statusId: candidateIds[0] || '', mediaUrl: matchedHls[0] };
-    }
+    if (matchedMp4s.length > 0) pushUrl(matchedMp4s[matchedMp4s.length - 1]);
+    const bestMatchedHls = pickBestHlsUrl(matchedHls);
+    if (bestMatchedHls) pushUrl(bestMatchedHls);
   }
 
-  // 5. Last resort: if this exact video is actively playing (or already played) and we observed a recent video.twimg.com stream
+  // 5. Last resort: if this exact video is actively playing (or already played), append most recent non-video-only stream
   if ((!video.paused || video.currentTime > 0) && mediaPool.length > 0) {
     for (let i = mediaPool.length - 1; i >= 0; i--) {
       if (/\.mp4(?:\?|#|$)/i.test(mediaPool[i])) {
-        return { statusId: candidateIds[0] || '', mediaUrl: mediaPool[i] };
+        pushUrl(mediaPool[i]);
+        break;
       }
     }
-    const hlsPool = mediaPool.filter((u) => /\.m3u8(?:\?|#|$)/i.test(u));
-    if (hlsPool.length > 0) {
-      return { statusId: candidateIds[0] || '', mediaUrl: hlsPool[hlsPool.length - 1] };
-    }
+    const bestHls = pickBestHlsUrl(mediaPool);
+    if (bestHls) pushUrl(bestHls);
   }
 
-  return { statusId: candidateIds[0] || '', mediaUrl: '' };
+  return { statusId: resolvedStatusId || candidateIds[0] || '', mediaUrls };
 }
 
 function resolveStatusIdForVideo(video: HTMLVideoElement): string {
@@ -961,6 +1070,7 @@ export class XVideoSubtitles {
       progressStage: '',
       startedAtMs: 0,
       elapsedSec: 0,
+      offsetMs: 0,
       tickTimer: null,
       asrPort: null,
       error: '',
@@ -1147,7 +1257,7 @@ export class XVideoSubtitles {
     this.renderSlot(slot);
   }
 
-  private async startAiTranscription(slot: VideoSlot) {
+  private async startAiTranscription(slot: VideoSlot, force = false) {
     if (slot.phase) return;
     const t = createTranslator(this.settings.uiLang);
 
@@ -1155,8 +1265,8 @@ export class XVideoSubtitles {
     const statusId = resolved.statusId || slot.statusId;
     slot.statusId = statusId;
 
-    const mediaUrl = resolved.mediaUrl;
-    if (!mediaUrl) {
+    const mediaUrls = resolved.mediaUrls;
+    if (mediaUrls.length === 0) {
       slot.error = '暂未捕获到视频音轨地址，请先播放一下视频或刷新页面重试';
       slot.needSetup = false;
       this.renderSlot(slot);
@@ -1164,6 +1274,12 @@ export class XVideoSubtitles {
     }
 
     this.stopAiJob(slot);
+    if (force) {
+      slot.source = 'none';
+      slot.cues = [];
+      slot.cached = false;
+      slot.offsetMs = 0;
+    }
     const ac = new AbortController();
     slot.abortController = ac;
     slot.error = '';
@@ -1196,23 +1312,36 @@ export class XVideoSubtitles {
     this.renderSlot(slot);
 
     try {
-      const extracted = await extractAudioWavFromMp4Url(mediaUrl, {
-        signal: ac.signal,
-        onStage: (stage, pct) => {
-          slot.phase = stage;
-          if (stage === 'fetch') {
-            slot.progressPct = typeof pct === 'number' ? Math.max(4, Math.min(18, Math.round(4 + pct * 0.14))) : 10;
-            slot.progressStage =
-              typeof pct === 'number' && pct > 0
-                ? `${t('xVidSubLoadingFetch')} ${pct}%`
-                : t('xVidSubLoadingFetch');
-          } else {
-            slot.progressPct = 22;
-            slot.progressStage = t('xVidSubLoadingDecode');
-          }
-          this.renderSlot(slot);
-        },
-      });
+      let extracted: Awaited<ReturnType<typeof extractAudioWavFromMp4Url>> | null = null;
+      let lastExtractErr: unknown = null;
+      for (const candidateUrl of mediaUrls) {
+        if (ac.signal.aborted) throw new DOMException('Aborted', 'AbortError');
+        try {
+          extracted = await extractAudioWavFromMp4Url(candidateUrl, {
+            signal: ac.signal,
+            onStage: (stage, pct) => {
+              slot.phase = stage;
+              if (stage === 'fetch') {
+                slot.progressPct =
+                  typeof pct === 'number' ? Math.max(4, Math.min(18, Math.round(4 + pct * 0.14))) : 10;
+                slot.progressStage =
+                  typeof pct === 'number' && pct > 0
+                    ? `${t('xVidSubLoadingFetch')} ${pct}%`
+                    : t('xVidSubLoadingFetch');
+              } else {
+                slot.progressPct = 22;
+                slot.progressStage = t('xVidSubLoadingDecode');
+              }
+              this.renderSlot(slot);
+            },
+          });
+          break;
+        } catch (e) {
+          if (ac.signal.aborted) throw e;
+          lastExtractErr = e;
+        }
+      }
+      if (!extracted) throw lastExtractErr || new Error('音轨提取失败');
       if (ac.signal.aborted || !slot.host.isConnected) return;
 
       const sizeMb = (extracted.bytes / (1024 * 1024)).toFixed(1);
@@ -1317,9 +1446,11 @@ export class XVideoSubtitles {
             type: 'start',
             statusId,
             wavBase64: extracted.base64,
+            chunks: extracted.chunks,
             durationSec: extracted.durationSec,
             context,
             targetLang: this.settings.targetLang,
+            force,
           });
         } catch (err) {
           slot.phase = '';
@@ -1351,7 +1482,7 @@ export class XVideoSubtitles {
   }
 
   private syncSlotTime(slot: VideoSlot) {
-    const ms = Math.round((slot.video.currentTime || 0) * 1000);
+    const ms = Math.max(0, Math.round((slot.video.currentTime || 0) * 1000) - slot.offsetMs);
     let nextOrig = '';
     let nextTrans = '';
 
@@ -1397,13 +1528,24 @@ export class XVideoSubtitles {
         progressPct={slot.progressPct}
         progressStage={slot.progressStage}
         elapsedSec={slot.elapsedSec}
+        offsetMs={slot.offsetMs}
         error={slot.error}
         needSetup={slot.needSetup}
         origText={slot.origText}
         transText={slot.transText}
         compact={compact}
-        onStartAi={() => void this.startAiTranscription(slot)}
+        onStartAi={(force) => void this.startAiTranscription(slot, Boolean(force))}
         onCancelAi={() => this.stopAiJob(slot)}
+        onNudgeOffset={(delta) => {
+          slot.offsetMs = Math.max(-15000, Math.min(15000, slot.offsetMs + delta));
+          this.syncSlotTime(slot);
+          this.renderSlot(slot);
+        }}
+        onResetOffset={() => {
+          slot.offsetMs = 0;
+          this.syncSlotTime(slot);
+          this.renderSlot(slot);
+        }}
         onToggleEnabled={() => {
           slot.enabled = !slot.enabled;
           this.renderSlot(slot);
