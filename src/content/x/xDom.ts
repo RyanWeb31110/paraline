@@ -247,17 +247,27 @@ export function findSendButtonInComposer(comp: HTMLElement): HTMLElement | null 
   return null;
 }
 
+function isXArticleEditorPage(): boolean {
+  try {
+    return /^\/(?:compose\/articles|i\/articles|articles\/edit)\b/i.test(location.pathname);
+  } catch {
+    return false;
+  }
+}
+
 function isValidNewComposerContainer(cur: HTMLElement): boolean {
   if (cur.tagName === 'MAIN' || cur.tagName === 'BODY' || cur.tagName === 'HTML') return false;
   if (cur.querySelector('main, header[role="banner"], nav[role="navigation"]')) return false;
+  // Never hijack X Articles long-form editor (allow tweet modal dialogs opened over it)
+  if (isXArticleEditorPage() && !cur.closest('[role="dialog"]')) return false;
   // Exclude profile edit / login / search forms that also contain inputs + textareas
   if (cur.querySelector('input[type="text"], input[type="email"], input[type="password"], input[type="search"]')) {
     return false;
   }
-  const hasEditor = Boolean(
-    cur.querySelector('textarea:not([readonly]):not([disabled]), [contenteditable="true"][role="textbox"]'),
+  const editor = cur.querySelector<HTMLElement>(
+    'textarea:not([readonly]):not([disabled]), [contenteditable="true"][role="textbox"]',
   );
-  if (!hasEditor) return false;
+  if (!editor) return false;
 
   const fileInput = cur.querySelector<HTMLInputElement>(FILE_INPUT_SEL);
   if (!fileInput) return false;
@@ -266,7 +276,25 @@ function isValidNewComposerContainer(cur: HTMLElement): boolean {
   const btnCount = cur.querySelectorAll('button').length;
   if (btnCount < 3) return false;
 
-  return findSendButtonInComposer(cur) !== null;
+  const sendBtn = findSendButtonInComposer(cur);
+  if (!sendBtn) return false;
+
+  // In X tweet/reply composers, the submit button sits below the text editor;
+  // in X Articles editor, the Publish button sits in the top header ABOVE the editor.
+  const edRect = editor.getBoundingClientRect();
+  const btnRect = sendBtn.getBoundingClientRect();
+  if (edRect.height > 0 && btnRect.height > 0 && btnRect.bottom < edRect.top - 8) {
+    return false;
+  }
+  // Never inject pill buttons into a vertical-column wrapper around a header button
+  try {
+    const parentCs = sendBtn.parentElement ? getComputedStyle(sendBtn.parentElement) : null;
+    if (parentCs && (parentCs.display === 'flex' || parentCs.display === 'inline-flex') && parentCs.flexDirection.startsWith('column')) {
+      return false;
+    }
+  } catch {}
+
+  return true;
 }
 
 /**
