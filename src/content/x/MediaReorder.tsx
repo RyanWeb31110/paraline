@@ -134,11 +134,15 @@ function findAttachmentSlots(attachmentsEl: HTMLElement): AttachmentSlot[] {
     return { top: r.top, left: r.left };
   });
   const orderedImgs = sortIndicesByVisualOrder(rects).map((i) => rawImgs[i]);
-  return orderedImgs.map((img) => ({
+  const slots = orderedImgs.map((img) => ({
     img,
     src: img.getAttribute('src') || img.currentSrc || '',
     removeBtn: findRemoveButtonForImage(img, attachmentsEl, orderedImgs),
   }));
+  // Guard against quoted-tweet pbs.twimg.com photos that lack per-photo remove buttons
+  return slots.filter(
+    (s) => Boolean(s.removeBtn) || s.src.startsWith('blob:') || s.src.startsWith('data:image/'),
+  );
 }
 
 function sleep(ms: number): Promise<void> {

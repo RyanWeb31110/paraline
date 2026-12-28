@@ -4,31 +4,132 @@ import type { AppSettings, UiLang } from '@/core/types';
 import { triggerDirectDownload } from './TweetTools';
 import { toOrigTwitterImageUrl } from './xUtils';
 
-const LIGHTBOX_HUD_CSS = `
+// Compact native-style circular icon dock sitting cleanly beside X's top-left close (×) button
+const MINI_DOCK_CSS = `
   :host {
     position: fixed;
-    left: 50%;
-    bottom: 22px;
-    transform: translateX(-50%);
+    top: 12px;
+    left: 58px;
+    z-index: 2147483642;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
+    pointer-events: auto;
+  }
+  .plx-lb-dock {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    user-select: none;
+  }
+  .plx-lb-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 34px;
+    min-width: 34px;
+    padding: 0 10px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(15, 20, 25, 0.75);
+    color: #f8fafc;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+  }
+  .plx-lb-icon:hover {
+    background: rgba(30, 41, 59, 0.92);
+    border-color: rgba(129, 140, 248, 0.55);
+  }
+  .plx-lb-icon:active {
+    transform: scale(0.95);
+  }
+  .plx-lb-icon.sq {
+    width: 34px;
+    padding: 0;
+  }
+`;
+
+// Dedicated full-viewport HD Zoom / Pan / Long-Image overlay (zero X overflow clipping or opacity:0 conflicts)
+const VIEWER_CSS = `
+  :host {
+    position: fixed;
+    inset: 0;
     z-index: 2147483646;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
     pointer-events: auto;
   }
-  .plx-lb-hud {
+  * { box-sizing: border-box; }
+  .plx-vw-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(8, 10, 14, 0.94);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    overflow: hidden;
+    user-select: none;
+  }
+  .plx-vw-backdrop.long {
+    overflow-y: auto;
+    overflow-x: auto;
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+    padding: 62px 20px 44px;
+    cursor: zoom-out;
+  }
+  .plx-vw-stage {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+  .plx-vw-img {
+    display: block;
+    max-width: 92vw;
+    max-height: 86vh;
+    object-fit: contain;
+    border-radius: 6px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6);
+    transform-origin: center center;
+    will-change: transform;
+    user-select: none;
+    -webkit-user-drag: none;
+  }
+  .plx-vw-long-img {
+    display: block;
+    border-radius: 8px;
+    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+    cursor: default;
+    user-select: none;
+    -webkit-user-drag: none;
+    max-width: none;
+    height: auto;
+  }
+  .plx-vw-hud {
+    position: fixed;
+    top: 12px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 2147483647;
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 5px 8px;
+    padding: 4px 8px;
     border-radius: 999px;
-    background: rgba(15, 23, 42, 0.84);
+    background: rgba(15, 23, 42, 0.88);
     border: 1px solid rgba(255, 255, 255, 0.16);
     color: #f8fafc;
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
     user-select: none;
   }
-  .plx-lb-zoom {
+  .plx-vw-zoom {
     min-width: 44px;
     text-align: center;
     font-size: 12px;
@@ -36,7 +137,7 @@ const LIGHTBOX_HUD_CSS = `
     font-variant-numeric: tabular-nums;
     padding: 0 4px;
   }
-  .plx-lb-btn {
+  .plx-vw-btn {
     border: none;
     background: transparent;
     color: #e2e8f0;
@@ -48,54 +149,56 @@ const LIGHTBOX_HUD_CSS = `
     white-space: nowrap;
     transition: background 0.12s ease, color 0.12s ease;
   }
-  .plx-lb-btn:hover {
+  .plx-vw-btn:hover {
     background: rgba(255, 255, 255, 0.14);
-    color: #fff;
+    color: #ffffff;
   }
-  .plx-lb-btn.active {
+  .plx-vw-btn.active {
     background: linear-gradient(135deg, #4f46e5, #06b6d4);
-    color: #fff;
+    color: #ffffff;
   }
-  .plx-lb-sep {
+  .plx-vw-sep {
     width: 1px;
     height: 14px;
     background: rgba(255, 255, 255, 0.18);
     margin: 0 2px;
   }
+  .plx-vw-close {
+    position: fixed;
+    top: 12px;
+    left: 12px;
+    z-index: 2147483647;
+    width: 34px;
+    height: 34px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(15, 23, 42, 0.86);
+    color: #f8fafc;
+    font-size: 18px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    backdrop-filter: blur(8px);
+  }
+  .plx-vw-close:hover {
+    background: rgba(51, 65, 85, 0.96);
+  }
 `;
 
-const LONG_READER_CSS = `
-  :host {
-    position: fixed;
-    inset: 0;
-    z-index: 2147483644;
-    pointer-events: auto;
+const COMPOSER_DIALOG_SEL =
+  'textarea, [contenteditable="true"], input[type="file"], [data-testid^="tweetTextarea_"], [data-testid="tweetButton"], [data-testid="tweetButtonInline"]';
+
+function isInsideQuotedOrComposerCard(img: HTMLImageElement, dialog: HTMLElement): boolean {
+  if (img.closest('article, [data-testid="attachments"]')) return true;
+  let cur: HTMLElement | null = img.parentElement;
+  while (cur && cur !== dialog) {
+    if (cur.querySelector('[data-testid="User-Name"], [data-testid="tweetText"]')) return true;
+    cur = cur.parentElement;
   }
-  .plx-lr-backdrop {
-    position: fixed;
-    inset: 0;
-    overflow-y: auto;
-    overflow-x: auto;
-    background: rgba(8, 10, 14, 0.90);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
-    display: flex;
-    justify-content: center;
-    align-items: flex-start;
-    padding: 28px 20px 84px;
-    cursor: zoom-out;
-  }
-  .plx-lr-img {
-    display: block;
-    border-radius: 8px;
-    box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
-    cursor: default;
-    user-select: none;
-    -webkit-user-drag: none;
-    max-width: none;
-    height: auto;
-  }
-`;
+  return false;
+}
 
 function findActiveLightboxImage(): HTMLImageElement | null {
   // 1. Standard modal dialog lightbox (Classic X & New Tailwind X)
@@ -103,8 +206,11 @@ function findActiveLightboxImage(): HTMLImageElement | null {
   for (let i = dialogs.length - 1; i >= 0; i--) {
     const dlg = dialogs[i];
     if (dlg.closest('[data-paraline-ignore]')) continue;
+    // Never hijack post/reply/quote composer dialogs that happen to contain quoted-tweet media
+    if (dlg.querySelector(COMPOSER_DIALOG_SEL)) continue;
     const imgs = [...dlg.querySelectorAll<HTMLImageElement>('img[src*="pbs.twimg.com/media/"]')];
     const best = imgs.find((img) => {
+      if (isInsideQuotedOrComposerCard(img, dlg)) return false;
       const r = img.getBoundingClientRect();
       return r.width >= 120 && r.height >= 120;
     });
@@ -135,50 +241,46 @@ export class XImageLightbox {
   private settings: AppSettings;
   private activeImg: HTMLImageElement | null = null;
   private activeSrc = '';
+  private viewerOpen = false;
+  private longMode = false;
   private scale = 1;
   private tx = 0;
   private ty = 0;
-  private longMode = false;
-  private longWidthPx = 760;
+  private longWidthPx = 820;
   private dragging = false;
   private dragStartX = 0;
   private dragStartY = 0;
   private dragOrigTx = 0;
   private dragOrigTy = 0;
-  private prevTransform = '';
-  private prevTransition = '';
-  private prevCursor = '';
-  private hudHost: HTMLElement | null = null;
-  private hudMount: HTMLElement | null = null;
-  private longHost: HTMLElement | null = null;
-  private longMount: HTMLElement | null = null;
+  private dockHost: HTMLElement | null = null;
+  private dockMount: HTMLElement | null = null;
+  private viewerHost: HTMLElement | null = null;
+  private viewerMount: HTMLElement | null = null;
+  private viewerImgEl: HTMLImageElement | null = null;
   private mo: MutationObserver | null = null;
   private scanTimer: number | null = null;
 
   private boundWheel: (e: WheelEvent) => void;
-  private boundMouseDown: (e: MouseEvent) => void;
-  private boundMouseMove: (e: MouseEvent) => void;
-  private boundMouseUp: () => void;
   private boundDblClick: (e: MouseEvent) => void;
   private boundKeyDown: (e: KeyboardEvent) => void;
+  private boundMouseMove: (e: MouseEvent) => void;
+  private boundMouseUp: () => void;
 
   constructor(settings: AppSettings) {
     this.settings = settings;
     this.boundWheel = this.onWheel.bind(this);
-    this.boundMouseDown = this.onMouseDown.bind(this);
-    this.boundMouseMove = this.onMouseMove.bind(this);
-    this.boundMouseUp = this.onMouseUp.bind(this);
     this.boundDblClick = this.onDblClick.bind(this);
     this.boundKeyDown = this.onKeyDown.bind(this);
+    this.boundMouseMove = this.onMouseMove.bind(this);
+    this.boundMouseUp = this.onMouseUp.bind(this);
   }
 
   start() {
     window.addEventListener('wheel', this.boundWheel, { passive: false, capture: true });
-    window.addEventListener('mousedown', this.boundMouseDown, true);
-    window.addEventListener('mousemove', this.boundMouseMove, true);
-    window.addEventListener('mouseup', this.boundMouseUp, true);
     window.addEventListener('dblclick', this.boundDblClick, true);
     window.addEventListener('keydown', this.boundKeyDown, true);
+    window.addEventListener('mousemove', this.boundMouseMove, true);
+    window.addEventListener('mouseup', this.boundMouseUp, true);
 
     if (!this.mo) {
       this.mo = new MutationObserver(() => this.scheduleScan());
@@ -209,47 +311,39 @@ export class XImageLightbox {
     return img.naturalHeight / img.naturalWidth >= 2.4 && img.naturalHeight >= 1100;
   }
 
-  private applyTransform() {
-    if (!this.activeImg) return;
-    if (this.longMode) {
-      this.activeImg.style.transform = this.prevTransform;
-      return;
-    }
-    if (this.scale === 1 && this.tx === 0 && this.ty === 0) {
-      this.activeImg.style.transform = this.prevTransform;
-      this.activeImg.style.cursor = 'zoom-in';
-    } else {
-      this.activeImg.style.transform = `translate3d(${this.tx}px, ${this.ty}px, 0) scale(${this.scale})`;
-      this.activeImg.style.transition = this.dragging ? 'none' : 'transform 0.08s ease-out';
-      this.activeImg.style.cursor = this.dragging ? 'grabbing' : 'grab';
-    }
+  private isPointInsideActiveImage(x: number, y: number): boolean {
+    if (!this.activeImg) return false;
+    const r = this.activeImg.getBoundingClientRect();
+    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
   }
 
-  private resetZoom() {
+  private openViewer(opts: { longMode?: boolean; scale?: number } = {}) {
+    if (!this.activeImg) return;
+    this.viewerOpen = true;
+    this.longMode = Boolean(opts.longMode);
+    this.scale = opts.scale ?? 1;
+    this.tx = 0;
+    this.ty = 0;
+    if (this.longMode) {
+      this.longWidthPx = Math.min(820, Math.round(window.innerWidth * 0.86));
+    }
+    this.renderViewer();
+    this.renderDock();
+  }
+
+  private closeViewer() {
+    this.viewerOpen = false;
+    this.longMode = false;
     this.scale = 1;
     this.tx = 0;
     this.ty = 0;
-    this.longMode = false;
-    this.unmountLongReader();
-    this.applyTransform();
-    this.renderHud();
-  }
-
-  private toggleLongMode(enable?: boolean) {
-    const next = enable ?? !this.longMode;
-    this.longMode = next;
-    if (next) {
-      this.scale = 1;
-      this.tx = 0;
-      this.ty = 0;
-      this.longWidthPx = Math.min(820, Math.round(window.innerWidth * 0.86));
-      this.applyTransform();
-      this.renderLongReader();
-    } else {
-      this.unmountLongReader();
-      this.applyTransform();
-    }
-    this.renderHud();
+    this.dragging = false;
+    this.viewerImgEl = null;
+    if (this.viewerMount) render(null, this.viewerMount);
+    this.viewerHost?.remove();
+    this.viewerHost = null;
+    this.viewerMount = null;
+    this.renderDock();
   }
 
   private zoomTo(nextScale: number, pivotX?: number, pivotY?: number) {
@@ -257,111 +351,147 @@ export class XImageLightbox {
     if (this.longMode) {
       const ratio = clamped / Math.max(this.scale, 0.5);
       this.scale = clamped;
-      this.longWidthPx = Math.max(360, Math.min(2200, Math.round(this.longWidthPx * ratio)));
-      this.renderLongReader();
-      this.renderHud();
+      this.longWidthPx = Math.max(360, Math.min(2400, Math.round(this.longWidthPx * ratio)));
+      this.renderViewer();
       return;
     }
-    if (this.activeImg && pivotX != null && pivotY != null && clamped !== this.scale) {
-      const r = this.activeImg.getBoundingClientRect();
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
-      const factor = clamped / this.scale;
-      this.tx = this.tx - (pivotX - cx) * (factor - 1);
-      this.ty = this.ty - (pivotY - cy) * (factor - 1);
+
+    if (!this.viewerOpen) {
+      this.openViewer({ scale: clamped, longMode: false });
+      return;
     }
+
+    if (typeof pivotX === 'number' && typeof pivotY === 'number') {
+      const cx = window.innerWidth / 2;
+      const cy = window.innerHeight / 2;
+      const dx = pivotX - cx - this.tx;
+      const dy = pivotY - cy - this.ty;
+      const ratio = clamped / this.scale;
+      this.tx -= dx * (ratio - 1);
+      this.ty -= dy * (ratio - 1);
+    }
+
     this.scale = clamped;
     if (Math.abs(this.scale - 1) < 0.04) {
       this.scale = 1;
       this.tx = 0;
       this.ty = 0;
     }
-    this.applyTransform();
-    this.renderHud();
+    this.renderViewer();
+  }
+
+  private setOriginal1to1() {
+    if (!this.activeImg) return;
+    if (!this.viewerOpen) this.openViewer({ longMode: false, scale: 1 });
+    this.longMode = false;
+    const refImg = this.viewerImgEl || this.activeImg;
+    const natW = refImg.naturalWidth || this.activeImg.naturalWidth || 0;
+    const natH = refImg.naturalHeight || this.activeImg.naturalHeight || 0;
+    const fitW = Math.min(window.innerWidth * 0.92, natW || window.innerWidth * 0.92);
+    const fitH = Math.min(window.innerHeight * 0.86, natH || window.innerHeight * 0.86);
+    if (natW > 0 && natH > 0) {
+      const dispScale = Math.min(fitW / natW, fitH / natH);
+      const target = dispScale > 0 ? Math.max(1, Math.min(6, 1 / dispScale)) : 1.5;
+      this.scale = Number(target.toFixed(2));
+    } else {
+      this.scale = 1.5;
+    }
+    this.tx = 0;
+    this.ty = 0;
+    this.renderViewer();
   }
 
   private onWheel(e: WheelEvent) {
-    if (!this.activeImg || !this.settings.xComposer.imageLightbox) return;
-    // In long-image scroll mode, let plain wheel scroll vertically; only Ctrl/Meta+wheel zooms width
-    if (this.longMode && !e.ctrlKey && !e.metaKey) return;
+    if (!this.activeImg) return;
+    // Inside long-image mode, plain wheel scrolls vertically; Ctrl/Meta+wheel adjusts width
+    if (this.viewerOpen && this.longMode) {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        const factor = e.deltaY < 0 ? 1.12 : 0.88;
+        this.longWidthPx = Math.max(360, Math.min(2400, Math.round(this.longWidthPx * factor)));
+        this.renderViewer();
+      }
+      return;
+    }
 
-    const target = e.target as Node | null;
-    const onHud = Boolean(this.hudHost && target && this.hudHost.contains(target));
-    if (onHud) return;
-
-    const dialog = this.activeImg.closest('[role="dialog"]');
-    const inScope =
-      this.longMode ||
-      (dialog && target && dialog.contains(target)) ||
-      target === this.activeImg;
-    if (!inScope) return;
+    if (!this.viewerOpen) {
+      if (!this.isPointInsideActiveImage(e.clientX, e.clientY)) return;
+      // Only hijack wheel when zooming in on X's lightbox image
+      if (e.deltaY >= 0 && !e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.openViewer({ scale: 1.25, longMode: false });
+      return;
+    }
 
     e.preventDefault();
     e.stopPropagation();
-    const delta = e.deltaY < 0 ? 1.14 : 1 / 1.14;
-    this.zoomTo(this.scale * delta, e.clientX, e.clientY);
+    const factor = e.deltaY < 0 ? 1.18 : 1 / 1.18;
+    this.zoomTo(this.scale * factor, e.clientX, e.clientY);
   }
 
-  private onMouseDown(e: MouseEvent) {
-    if (!this.activeImg || this.longMode || this.scale <= 1 || e.button !== 0) return;
-    const target = e.target as Node | null;
-    if (this.hudHost && target && this.hudHost.contains(target)) return;
-    if (target !== this.activeImg && !this.activeImg.parentElement?.contains(target)) return;
-
+  private onDblClick(e: MouseEvent) {
+    if (!this.activeImg) return;
+    if (this.viewerOpen) return; // handled inside viewer
+    if (!this.isPointInsideActiveImage(e.clientX, e.clientY)) return;
+    if (this.dockHost?.contains(e.target as Node)) return;
     e.preventDefault();
     e.stopPropagation();
-    this.dragging = true;
-    this.dragStartX = e.clientX;
-    this.dragStartY = e.clientY;
-    this.dragOrigTx = this.tx;
-    this.dragOrigTy = this.ty;
-    this.applyTransform();
+    this.openViewer({ scale: 2, longMode: false });
   }
 
   private onMouseMove(e: MouseEvent) {
-    if (!this.dragging) return;
+    if (!this.dragging || !this.viewerOpen || this.longMode) return;
     e.preventDefault();
     this.tx = this.dragOrigTx + (e.clientX - this.dragStartX);
     this.ty = this.dragOrigTy + (e.clientY - this.dragStartY);
-    this.applyTransform();
+    if (this.viewerImgEl) {
+      this.viewerImgEl.style.transition = 'none';
+      this.viewerImgEl.style.transform = `translate3d(${this.tx}px, ${this.ty}px, 0) scale(${this.scale})`;
+    }
   }
 
   private onMouseUp() {
     if (!this.dragging) return;
     this.dragging = false;
-    this.applyTransform();
-  }
-
-  private onDblClick(e: MouseEvent) {
-    if (!this.activeImg || !this.settings.xComposer.imageLightbox) return;
-    const target = e.target as Node | null;
-    if (this.hudHost && target && this.hudHost.contains(target)) return;
-    if (!this.longMode && target !== this.activeImg && !this.activeImg.parentElement?.contains(target)) return;
-
-    e.preventDefault();
-    e.stopPropagation();
-    if (this.longMode) {
-      this.toggleLongMode(false);
-    } else if (this.scale > 1.05) {
-      this.resetZoom();
-    } else {
-      this.zoomTo(2.2, e.clientX, e.clientY);
+    if (this.viewerImgEl) {
+      this.viewerImgEl.style.cursor = this.scale > 1.02 ? 'grab' : 'zoom-in';
     }
   }
 
   private onKeyDown(e: KeyboardEvent) {
-    if (!this.activeImg) return;
-    if (e.key === 'Escape' && this.longMode) {
-      // Exit long-image reader cleanly on Escape
-      this.toggleLongMode(false);
-    } else if (e.key === '0' && (e.ctrlKey || e.metaKey)) {
+    if (!this.viewerOpen) return;
+    if (e.key === 'Escape') {
       e.preventDefault();
-      this.resetZoom();
+      e.stopPropagation();
+      this.closeViewer();
+    } else if (e.key === '+' || e.key === '=') {
+      e.preventDefault();
+      this.zoomTo(this.scale * 1.25);
+    } else if (e.key === '-') {
+      e.preventDefault();
+      this.zoomTo(this.scale / 1.25);
+    } else if (e.key === '0') {
+      e.preventDefault();
+      this.scale = 1;
+      this.tx = 0;
+      this.ty = 0;
+      this.longMode = false;
+      this.renderViewer();
     }
   }
 
-  private ensureHud() {
-    if (!this.hudHost || !this.hudHost.isConnected || !this.hudMount) {
+  private renderDock() {
+    if (!this.activeImg || this.viewerOpen) {
+      if (this.dockMount) render(null, this.dockMount);
+      this.dockHost?.remove();
+      this.dockHost = null;
+      this.dockMount = null;
+      return;
+    }
+
+    if (!this.dockHost || !this.dockHost.isConnected || !this.dockMount) {
       const host = document.createElement('div');
       host.className = 'plx-lb-hud-host';
       host.setAttribute('data-paraline-ignore', '1');
@@ -369,18 +499,75 @@ export class XImageLightbox {
       host.addEventListener('mousedown', (e) => e.stopPropagation());
       const shadow = host.attachShadow({ mode: 'open' });
       const style = document.createElement('style');
-      style.textContent = LIGHTBOX_HUD_CSS;
+      style.textContent = MINI_DOCK_CSS;
       const mount = document.createElement('div');
       shadow.append(style, mount);
       document.body.appendChild(host);
-      this.hudHost = host;
-      this.hudMount = mount;
+      this.dockHost = host;
+      this.dockMount = mount;
     }
-    this.renderHud();
+
+    const uiLang: UiLang = this.settings.uiLang;
+    const t = createTranslator(uiLang);
+    const origUrl = toOrigTwitterImageUrl(this.activeSrc);
+
+    render(
+      <div class="plx-lb-dock">
+        <button
+          type="button"
+          class="plx-lb-icon"
+          title="高清缩放 / 长图查看"
+          onClick={() => this.openViewer({ scale: 1.5, longMode: false })}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M21 21l-4.35-4.35M11 8v6M8 11h6" />
+          </svg>
+          <span>缩放</span>
+        </button>
+        <button
+          type="button"
+          class="plx-lb-icon"
+          title={t('xLightboxLong')}
+          onClick={() => this.openViewer({ longMode: true })}
+        >
+          {t('xLightboxLong')}
+        </button>
+        <button
+          type="button"
+          class="plx-lb-icon sq"
+          title={t('xLightboxDownload')}
+          onClick={() => {
+            void triggerDirectDownload(origUrl, `x-image-${Date.now()}.jpg`);
+          }}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 19h16" />
+          </svg>
+        </button>
+      </div>,
+      this.dockMount,
+    );
   }
 
-  private renderHud() {
-    if (!this.hudMount || !this.hudHost?.isConnected || !this.activeImg) return;
+  private renderViewer() {
+    if (!this.activeImg || !this.viewerOpen) return;
+    if (!this.viewerHost || !this.viewerHost.isConnected || !this.viewerMount) {
+      const host = document.createElement('div');
+      host.className = 'plx-lr-host';
+      host.setAttribute('data-paraline-ignore', '1');
+      host.addEventListener('click', (e) => e.stopPropagation());
+      host.addEventListener('mousedown', (e) => e.stopPropagation());
+      const shadow = host.attachShadow({ mode: 'open' });
+      const style = document.createElement('style');
+      style.textContent = VIEWER_CSS;
+      const mount = document.createElement('div');
+      shadow.append(style, mount);
+      document.body.appendChild(host);
+      this.viewerHost = host;
+      this.viewerMount = mount;
+    }
+
     const uiLang: UiLang = this.settings.uiLang;
     const t = createTranslator(uiLang);
     const origUrl = toOrigTwitterImageUrl(this.activeSrc);
@@ -389,119 +576,140 @@ export class XImageLightbox {
       : `${Math.round(this.scale * 100)}%`;
 
     render(
-      <div class="plx-lb-hud">
-        <button type="button" class="plx-lb-btn" onClick={() => this.zoomTo(this.scale / 1.25)}>
-          −
-        </button>
-        <span class="plx-lb-zoom">{pct}</span>
-        <button type="button" class="plx-lb-btn" onClick={() => this.zoomTo(this.scale * 1.25)}>
-          +
-        </button>
-        <span class="plx-lb-sep" />
-        <button type="button" class={`plx-lb-btn${!this.longMode && this.scale === 1 ? ' active' : ''}`} onClick={() => this.resetZoom()}>
-          {t('xLightboxFit')}
-        </button>
-        <button
-          type="button"
-          class="plx-lb-btn"
-          onClick={() => {
-            if (!this.activeImg) return;
-            const r = this.activeImg.getBoundingClientRect();
-            const natW = this.activeImg.naturalWidth;
-            if (natW && r.width > 0) {
-              const target = Math.max(1, Math.min(5, (natW / r.width) * this.scale));
-              this.longMode = false;
-              this.unmountLongReader();
-              this.zoomTo(target);
-            } else {
-              this.zoomTo(2);
-            }
-          }}
-        >
-          {t('xLightboxOrig')}
-        </button>
-        <button type="button" class={`plx-lb-btn${this.longMode ? ' active' : ''}`} onClick={() => this.toggleLongMode()}>
-          {t('xLightboxLong')}
-        </button>
-        <span class="plx-lb-sep" />
-        <button
-          type="button"
-          class="plx-lb-btn"
-          onClick={() => {
-            void triggerDirectDownload(origUrl, `x-image-${Date.now()}.jpg`);
-          }}
-        >
-          ↓ {t('xLightboxDownload')}
-        </button>
-      </div>,
-      this.hudMount,
-    );
-  }
-
-  private renderLongReader() {
-    if (!this.activeImg) return;
-    if (!this.longHost || !this.longHost.isConnected || !this.longMount) {
-      const host = document.createElement('div');
-      host.className = 'plx-lr-host';
-      host.setAttribute('data-paraline-ignore', '1');
-      const shadow = host.attachShadow({ mode: 'open' });
-      const style = document.createElement('style');
-      style.textContent = LONG_READER_CSS;
-      const mount = document.createElement('div');
-      shadow.append(style, mount);
-      document.body.appendChild(host);
-      this.longHost = host;
-      this.longMount = mount;
-    }
-
-    const origUrl = toOrigTwitterImageUrl(this.activeSrc);
-    render(
       <div
-        class="plx-lr-backdrop"
+        class={`plx-vw-backdrop ${this.longMode ? 'long' : ''}`}
         onClick={(e) => {
-          if (e.target === e.currentTarget) {
-            e.stopPropagation();
-            this.toggleLongMode(false);
-          }
+          if (e.target === e.currentTarget) this.closeViewer();
         }}
       >
-        <img
-          class="plx-lr-img"
-          src={origUrl}
-          style={{ width: `${this.longWidthPx}px` }}
-          alt=""
-          onClick={(e) => e.stopPropagation()}
-        />
-      </div>,
-      this.longMount,
-    );
-  }
+        <button
+          type="button"
+          class="plx-vw-close"
+          title={t('close')}
+          onClick={() => this.closeViewer()}
+        >
+          ×
+        </button>
 
-  private unmountLongReader() {
-    if (this.longMount) render(null, this.longMount);
-    this.longHost?.remove();
-    this.longHost = null;
-    this.longMount = null;
+        <div class="plx-vw-hud" onClick={(e) => e.stopPropagation()} onMouseDown={(e) => e.stopPropagation()}>
+          <button type="button" class="plx-vw-btn" onClick={() => this.zoomTo(this.scale / 1.25)}>
+            −
+          </button>
+          <span class="plx-vw-zoom">{pct}</span>
+          <button type="button" class="plx-vw-btn" onClick={() => this.zoomTo(this.scale * 1.25)}>
+            +
+          </button>
+          <span class="plx-vw-sep" />
+          <button
+            type="button"
+            class={`plx-vw-btn ${!this.longMode && Math.abs(this.scale - 1) < 0.05 ? 'active' : ''}`}
+            onClick={() => {
+              this.longMode = false;
+              this.scale = 1;
+              this.tx = 0;
+              this.ty = 0;
+              this.renderViewer();
+            }}
+          >
+            {t('xLightboxFit')}
+          </button>
+          <button type="button" class="plx-vw-btn" onClick={() => this.setOriginal1to1()}>
+            {t('xLightboxOrig')}
+          </button>
+          <button
+            type="button"
+            class={`plx-vw-btn ${this.longMode ? 'active' : ''}`}
+            onClick={() => {
+              this.longMode = !this.longMode;
+              if (this.longMode) {
+                this.scale = 1;
+                this.tx = 0;
+                this.ty = 0;
+                this.longWidthPx = Math.min(820, Math.round(window.innerWidth * 0.86));
+              }
+              this.renderViewer();
+            }}
+          >
+            {t('xLightboxLong')}
+          </button>
+          <span class="plx-vw-sep" />
+          <button
+            type="button"
+            class="plx-vw-btn"
+            onClick={() => {
+              void triggerDirectDownload(origUrl, `x-image-${Date.now()}.jpg`);
+            }}
+          >
+            ↓ {t('xLightboxDownload')}
+          </button>
+        </div>
+
+        {this.longMode ? (
+          <img
+            class="plx-vw-long-img"
+            src={origUrl}
+            style={{ width: `${this.longWidthPx}px` }}
+            alt=""
+            onClick={(e) => e.stopPropagation()}
+          />
+        ) : (
+          <div
+            class="plx-vw-stage"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) this.closeViewer();
+            }}
+          >
+            <img
+              ref={(el) => {
+                this.viewerImgEl = el;
+              }}
+              class="plx-vw-img"
+              src={origUrl}
+              alt=""
+              style={{
+                transform: `translate3d(${this.tx}px, ${this.ty}px, 0) scale(${this.scale})`,
+                transition: this.dragging ? 'none' : 'transform 0.1s ease-out',
+                cursor: this.dragging ? 'grabbing' : this.scale > 1.02 ? 'grab' : 'zoom-in',
+              }}
+              onMouseDown={(e) => {
+                if (e.button !== 0 || this.scale <= 1.02) return;
+                e.preventDefault();
+                e.stopPropagation();
+                this.dragging = true;
+                this.dragStartX = e.clientX;
+                this.dragStartY = e.clientY;
+                this.dragOrigTx = this.tx;
+                this.dragOrigTy = this.ty;
+                if (this.viewerImgEl) this.viewerImgEl.style.cursor = 'grabbing';
+              }}
+              onDblClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (this.scale > 1.05) {
+                  this.scale = 1;
+                  this.tx = 0;
+                  this.ty = 0;
+                  this.renderViewer();
+                } else {
+                  this.zoomTo(2.2, e.clientX, e.clientY);
+                }
+              }}
+            />
+          </div>
+        )}
+      </div>,
+      this.viewerMount,
+    );
   }
 
   private detach() {
-    if (this.activeImg) {
-      this.activeImg.style.transform = this.prevTransform;
-      this.activeImg.style.transition = this.prevTransition;
-      this.activeImg.style.cursor = this.prevCursor;
-    }
     this.activeImg = null;
     this.activeSrc = '';
-    this.scale = 1;
-    this.tx = 0;
-    this.ty = 0;
-    this.dragging = false;
-    this.longMode = false;
-    this.unmountLongReader();
-    if (this.hudMount) render(null, this.hudMount);
-    this.hudHost?.remove();
-    this.hudHost = null;
-    this.hudMount = null;
+    this.closeViewer();
+    if (this.dockMount) render(null, this.dockMount);
+    this.dockHost?.remove();
+    this.dockHost = null;
+    this.dockMount = null;
   }
 
   scan() {
@@ -525,21 +733,17 @@ export class XImageLightbox {
     this.detach();
     this.activeImg = img;
     this.activeSrc = src;
-    this.prevTransform = img.style.transform || '';
-    this.prevTransition = img.style.transition || '';
-    this.prevCursor = img.style.cursor || '';
 
     const checkAutoLong = () => {
       if (this.activeImg !== img) return;
       if (this.isLongImage(img)) {
-        this.toggleLongMode(true);
+        this.openViewer({ longMode: true });
       } else {
-        this.applyTransform();
-        this.ensureHud();
+        this.renderDock();
       }
     };
 
-    this.ensureHud();
+    this.renderDock();
     if (img.complete && img.naturalWidth > 0) {
       checkAutoLong();
     } else {

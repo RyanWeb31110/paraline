@@ -314,13 +314,29 @@ export function findAllComposers(root: ParentNode = document): HTMLElement[] {
   return out;
 }
 
+function isInsideQuotedTweetCard(img: HTMLImageElement): boolean {
+  if (img.closest('article')) return true;
+  // Classic X quote-tweet card inside composer [data-testid="attachments"] is a div with author avatar + User-Name / tweetText
+  const boundary = img.closest<HTMLElement>('[data-testid="attachments"], [role="dialog"], main') || document.body;
+  let cur: HTMLElement | null = img.parentElement;
+  for (let depth = 0; cur && cur !== boundary && depth < 8; depth++, cur = cur.parentElement) {
+    if (
+      cur.querySelector('[data-testid="User-Name"], [data-testid="tweetText"], img[src*="profile_images"]') &&
+      !cur.querySelector('input[type="file"], textarea, [data-testid^="tweetTextarea_"]')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Checks if `el` is an uploaded attachment preview image inside a composer (never a profile avatar, emoji, or quoted tweet photo).
  */
 export function isComposerAttachmentImage(img: HTMLImageElement, insideExplicitAttachments = false): boolean {
   if (isParalineOwned(img)) return false;
   // Never pick up images belonging to a quoted tweet card inside a quote-composer
-  if (img.closest('article')) return false;
+  if (isInsideQuotedTweetCard(img)) return false;
   const src = img.getAttribute('src') || img.currentSrc || '';
   if (!src) return false;
   if (/twimg\.com\/(?:emoji|profile_images|profile_banners)/i.test(src)) return false;

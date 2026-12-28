@@ -156,7 +156,7 @@ const BADGE_CSS = `
 const BOARD_CSS = `
   :host {
     position: fixed;
-    right: 18px;
+    right: 88px;
     bottom: 20px;
     z-index: 2147483630;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif;
@@ -174,11 +174,16 @@ const BOARD_CSS = `
     color: #0f172a;
     font-size: 12.5px;
     font-weight: 600;
-    cursor: pointer;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
     box-shadow: 0 6px 20px rgba(15, 23, 42, 0.14);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
     transition: transform 0.14s ease, box-shadow 0.14s ease;
+  }
+  .plx-bd-fab:active {
+    cursor: grabbing;
   }
   .plx-bd-fab:hover {
     transform: translateY(-1px);
@@ -206,7 +211,8 @@ const BOARD_CSS = `
   }
   .plx-bd-panel {
     width: 348px;
-    max-height: 460px;
+    max-width: calc(100vw - 24px);
+    max-height: min(460px, calc(100vh - 48px));
     display: flex;
     flex-direction: column;
     border-radius: 14px;
@@ -236,6 +242,12 @@ const BOARD_CSS = `
     justify-content: space-between;
     padding: 10px 12px 8px;
     border-bottom: 1px solid rgba(128, 128, 128, 0.16);
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+  }
+  .plx-bd-head:active {
+    cursor: grabbing;
   }
   .plx-bd-title {
     font-size: 13px;
@@ -681,6 +693,7 @@ export class XViralMonitor {
   }
 
   private teardown() {
+    window.removeEventListener('resize', this.onResizeBound);
     for (const h of this.mountedBadges) h.remove();
     this.mountedBadges.clear();
     for (const b of this.mountedBmCounts) b.remove();
@@ -689,6 +702,108 @@ export class XViralMonitor {
     this.boardHost = null;
     this.boardMount = null;
     this.articleById.clear();
+  }
+
+  private boardPos: { right: number; bottom: number } = (() => {
+    try {
+      const raw = localStorage.getItem('paraline_x_board_pos');
+      if (raw) {
+        const p = JSON.parse(raw) as { right?: number; bottom?: number };
+        if (typeof p.right === 'number' && typeof p.bottom === 'number' && Number.isFinite(p.right) && Number.isFinite(p.bottom)) {
+          return { right: p.right, bottom: p.bottom };
+        }
+      }
+    } catch {}
+    // Default sits cleanly to the left of X's bottom-right Grok & DM floating dock buttons
+    return { right: 88, bottom: 20 };
+  })();
+  private boardDragged = false;
+  private onResizeBound = () => this.applyBoardPosition();
+
+  private applyBoardPosition() {
+    const host = this.boardHost;
+    if (!host || !host.isConnected) return;
+    const rect = host.getBoundingClientRect();
+    const w = rect.width || (this.boardOpen ? 348 : 168);
+    const h = rect.height || (this.boardOpen ? 320 : 36);
+    const maxRight = Math.max(12, window.innerWidth - w - 12);
+    const maxBottom = Math.max(12, window.innerHeight - h - 12);
+    const right = Math.max(12, Math.min(maxRight, Math.round(this.boardPos.right)));
+    const bottom = Math.max(12, Math.min(maxBottom, Math.round(this.boardPos.bottom)));
+    host.style.position = 'fixed';
+    host.style.right = `${right}px`;
+    host.style.bottom = `${bottom}px`;
+    host.style.zIndex = '2147483630';
+  }
+
+  private bindBoardDrag(host: HTMLElement, shadow: ShadowRoot) {
+    let dragging = false;
+    let moved = false;
+    let startX = 0;
+    let startY = 0;
+    let initRight = 0;
+    let initBottom = 0;
+
+    shadow.addEventListener('pointerdown', (ev) => {
+      const e = ev as PointerEvent;
+      if (e.button !== 0) return;
+      const target = e.target as Element | null;
+      if (!target) return;
+      // Drag via the collapsed pill OR the expanded panel header (not close/tab/item buttons)
+      if (target.closest('.plx-bd-close')) return;
+      const handle = target.closest('.plx-bd-fab, .plx-bd-head');
+      if (!handle) return;
+
+      dragging = true;
+      moved = false;
+      this.boardDragged = false;
+      startX = e.clientX;
+      startY = e.clientY;
+      const cs = getComputedStyle(host);
+      initRight = parseFloat(cs.right) || this.boardPos.right;
+      initBottom = parseFloat(cs.bottom) || this.boardPos.bottom;
+
+      const onMove = (me: PointerEvent) => {
+        if (!dragging) return;
+        const dx = me.clientX - startX;
+        const dy = me.clientY - startY;
+        if (!moved && Math.hypot(dx, dy) >= 5) {
+          moved = true;
+          this.boardDragged = true;
+        }
+        if (!moved) return;
+        this.boardPos = {
+          right: initRight - dx,
+          bottom: initBottom - dy,
+        };
+        this.applyBoardPosition();
+      };
+
+      const onUp = () => {
+        if (!dragging) return;
+        dragging = false;
+        window.removeEventListener('pointermove', onMove, true);
+        window.removeEventListener('pointerup', onUp, true);
+        window.removeEventListener('pointercancel', onUp, true);
+        if (moved) {
+          const csEnd = getComputedStyle(host);
+          this.boardPos = {
+            right: Math.round(parseFloat(csEnd.right) || this.boardPos.right),
+            bottom: Math.round(parseFloat(csEnd.bottom) || this.boardPos.bottom),
+          };
+          try {
+            localStorage.setItem('paraline_x_board_pos', JSON.stringify(this.boardPos));
+          } catch {}
+          window.setTimeout(() => {
+            this.boardDragged = false;
+          }, 80);
+        }
+      };
+
+      window.addEventListener('pointermove', onMove, true);
+      window.addEventListener('pointerup', onUp, true);
+      window.addEventListener('pointercancel', onUp, true);
+    });
   }
 
   private ensureBoard() {
@@ -704,8 +819,11 @@ export class XViralMonitor {
       document.body.appendChild(host);
       this.boardHost = host;
       this.boardMount = mount;
+      this.bindBoardDrag(host, shadow);
+      window.addEventListener('resize', this.onResizeBound);
     }
     this.renderBoard();
+    this.applyBoardPosition();
   }
 
   private renderBoard() {
@@ -738,8 +856,10 @@ export class XViralMonitor {
         entries={filtered.slice(0, 25)}
         goldenCount={goldenCount}
         onToggle={() => {
+          if (this.boardDragged) return;
           this.boardOpen = !this.boardOpen;
           this.renderBoard();
+          window.requestAnimationFrame(() => this.applyBoardPosition());
         }}
         onChangeTab={(nextTab) => {
           this.boardTab = nextTab;
